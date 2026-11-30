@@ -8,10 +8,10 @@ Use this catalogue in two ways: to diagnose an existing design, and to check you
 
 - Surfaces and colour: cards, pastel trio, gradients and glows, glassmorphism
 - Type: the single friendly font
-- Ornament: pills and badges, icon tiles and emoji, big numerals
-- Layout: mechanical symmetry, the landing skeleton, boxing everything
+- Ornament: pills and badges, icon tiles and emoji, big numerals, fake controls in previews
+- Layout: mechanical symmetry, the landing skeleton, boxing everything, nested containers and cramped footers, stacked headings
 - Motion: tutorial animations
-- Words: invented statistics, marketing copy, generic errors
+- Words: invented statistics, marketing copy, generic errors, vague triggers instead of honest verbs
 - States: red alarms
 - A note on frequency
 
@@ -71,6 +71,12 @@ Use this catalogue in two ways: to diagnose an existing design, and to check you
 
 **Instead.** Use numbers only when order matters to the user, and size them as information, not decoration. If the steps are a real sequence, find how the subject expresses sequence (days, rows in a garden, stations on a route).
 
+### Fake interactive controls inside previews
+
+**Why it reads as generic.** When an illustrative preview (a miniature email, card or notification) renders a mock button at full primary contrast, the eye reads it as clickable — often louder than the screen's real action. Users click it and think the interface is broken.
+
+**Instead.** Keep illustrative controls visually muted, smaller and clearly non-interactive (soft tint, quiet border, no primary fill), so the preview explains what to look for without competing with real actions.
+
 ## Layout
 
 ### Mechanical symmetry: three identical columns, the same template recoloured
@@ -90,6 +96,18 @@ Use this catalogue in two ways: to diagnose an existing design, and to check you
 **Why it reads as generic.** When every value gets a container, a label and a border, the page has no empty space and no hierarchy. Everything is equally loud, so nothing is important.
 
 **Instead.** Remove boxes and redundant labels; a well-formatted value often needs no label. Treat empty space as a material that carries meaning (calm, value, breathing room). Decide what can be quiet.
+
+### Nested containers and cramped footers in small surfaces
+
+**Why it reads as generic.** Stacking boxes inside boxes inside a dialog or sheet (`modal > tray > card > divider`) adds weight and height without adding clarity. The same instinct squeezes secondary help text into a narrow column beside a button just to fill a footer row.
+
+**Instead.** Use at most one quiet flat surface to isolate a discrete object (such as a compact preview strip). Let secondary help lines breathe across the full width, then let the button sit alone in its own space.
+
+### Stacked headings in a small surface
+
+**Why it reads as generic.** Keeping a generic bar title ("Notifications", "Settings") above a second display heading ("Confirm your email") makes two titles compete inside a tight dialog or card, creating an administrative tone.
+
+**Instead.** Keep a light continuity anchor (an avatar, a subtle name, a back link) and give the surface one heading that speaks for the present moment.
 
 ## Motion
 
@@ -122,6 +140,12 @@ Fade-in-up on every element, floating blobs, pulsing circles, hover lift on ever
 **Why it reads as generic.** Default framework messages break the voice exactly when the user is most attentive, and give them nothing to do.
 
 **Instead.** Say what happened, whether their work is safe, and what to do next, in the project's voice. "We couldn't save your order because the connection dropped. Your basket is still here; try again." is longer and much better.
+
+### Vague trigger buttons and brittle external shortcuts
+
+**Why it reads as generic.** A vague submit label ("Subscribe", "Continue") forces a heavy explanatory block beforehand or surprises the user on the next screen. Equally fragile are "clever" shortcuts that guess the user's external tool ("Open Gmail") and fail on custom domains, mobile apps or desktop clients.
+
+**Instead.** Solve confusion upstream with an honest verb on the button itself ("Send confirmation email" rather than "Notify me"), letting both steps stay light. Prefer one calm action that is always true over a shortcut that breaks for half your audience.
 
 ## States
 

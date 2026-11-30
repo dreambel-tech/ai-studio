@@ -13,9 +13,10 @@ Run this before showing any screen, and when reviewing someone else's design. Wo
 
 - [ ] What can I still remove? I tried removing each section, container, label, icon and decoration, and kept only what was missed.
 - [ ] Where is the empty space? There is at least one place where nothing happens on purpose.
-- [ ] No element is boxed only because the previous one was.
-- [ ] No label repeats what the content already says.
-- [ ] No more than one thing per screen is asking for attention.
+- [ ] No element is boxed only because the previous one was, and small surfaces avoid nested containers (`modal > tray > card`).
+- [ ] No label repeats what the content already says, and small dialogs carry one heading rather than a bar title stacked over a content title.
+- [ ] No more than one thing per screen is asking for attention, and secondary help text is not cramped beside a button when it can breathe above it.
+- [ ] Can any explanatory block be replaced by a more honest verb on the preceding button?
 
 ## 3. Anti-patterns
 
@@ -29,13 +30,15 @@ Count occurrences, using `anti-patterns.md`:
 - [ ] Pills, tags, eyebrow badges
 - [ ] Icons in rounded tiles, emoji as icons
 - [ ] Big step numerals
+- [ ] Mock buttons inside previews drawn at interactive contrast
 - [ ] Equal columns, recoloured repeated templates
 - [ ] Hero / benefits / testimonials / CTA skeleton
-- [ ] Everything boxed and labelled
+- [ ] Everything boxed and labelled, or containers nested inside small dialogs
+- [ ] Stacked headings inside a small dialog or card
 - [ ] Fade-in-up everywhere, blobs, pulses, hover lift on every card
 - [ ] Invented statistics
 - [ ] Marketing copy and feature lists
-- [ ] Generic error text
+- [ ] Generic error text, vague trigger verbs, or brittle shortcuts guessing external tools
 - [ ] Red for ordinary destructive actions
 
 For each one present: remove it, or write down the reason this subject calls for it.
