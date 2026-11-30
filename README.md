@@ -12,6 +12,7 @@ claude/plugins/     Claude Code plugins
 claude/statusline/  Claude Code status line
 codex/              Codex adapters
 copilot/            GitHub Copilot adapters (Agent Plugins 1.0)
+antigravity/        Antigravity-only skills
 tests/              Tests for the scripts in skills/ and in the adapters
 ```
 
@@ -126,6 +127,22 @@ copilot plugin install intent-first-work@ai-studio
 VS Code automatically discovers plugins installed via the Copilot CLI. In JetBrains or Visual
 Studio (where plugin hooks are not yet executed natively), use
 [`instructions/intent-first-work.md`](instructions/intent-first-work.md) in `AGENTS.md`.
+
+## Antigravity
+
+Antigravity reads the standard `SKILL.md` format from `~/.gemini/config/skills/` (global) or
+`.agents/skills/` (workspace). The shared skills in `skills/` work as-is; Antigravity-only skills
+live under `antigravity/skills/` so other tools do not pull them automatically.
+
+| Skill | What it does |
+| --- | --- |
+| [agy-design-craft](antigravity/skills/agy-design-craft/) | Product-design rigor, anti-slop visual craft (synthesizing Google Gemini's `gemini-frontend-design`), desktop + mobile Figma mockup completeness, and visual verification. |
+
+Copy the skill folder into your Antigravity user skills directory:
+
+```bash
+cp -r antigravity/skills/agy-design-craft ~/.gemini/config/skills/
+```
 
 ## Tests
 
