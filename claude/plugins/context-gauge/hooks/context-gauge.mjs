@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// context-gauge: a UserPromptSubmit hook that tells the session, once per level,
-// when its context has grown heavy. It never blocks and prints nothing below the
-// first level. It reads Claude Code transcripts and Codex rollouts alike, so the
-// same file ships in claude/plugins/context-gauge and codex/plugins/context-gauge;
-// keep both copies identical (the tests check it). See ../README.md.
+// context-gauge: a UserPromptSubmit / PreInvocation hook that tells the session, once per level,
+// when its context has grown heavy. It never blocks and prints nothing below the first level
+// (or {} on Antigravity PreInvocation). It reads Claude Code transcripts, Codex rollouts,
+// GitHub Copilot session logs, and Antigravity transcripts alike, so the same file ships in
+// claude/plugins/context-gauge, codex/plugins/context-gauge, copilot/plugins/context-gauge,
+// and antigravity/plugins/context-gauge; keep all copies identical (the tests check it).
+// See ../README.md.
 
 import { openSync, readSync, fstatSync, closeSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -47,6 +49,29 @@ function parse(line) {
   }
 }
 
+export function detectDialect(input) {
+  if (!input || typeof input !== "object") return "standard";
+  const hasStandardEvent = typeof input.hook_event_name === "string" && input.hook_event_name.length > 0;
+  if (
+    !hasStandardEvent &&
+    (typeof input.conversationId === "string" ||
+      input.hookEventName === "PreInvocation" ||
+      Array.isArray(input.workspacePaths) ||
+      typeof input.artifactDirectoryPath === "string")
+  ) {
+    return "antigravity";
+  }
+  if (
+    !hasStandardEvent &&
+    (typeof input.sessionId === "string" ||
+      typeof input.transcriptPath === "string" ||
+      input.timestamp !== undefined)
+  ) {
+    return "copilot";
+  }
+  return "standard";
+}
+
 // One transcript line to { tokens, window }, null to keep looking, or "boundary" after a compaction.
 function readLine(line) {
   // Claude Code: input + cache writes + cache reads of the last main-thread request.
@@ -68,6 +93,31 @@ function readLine(line) {
     return { tokens: last.total_tokens || last.input_tokens || 0, window: info.model_context_window || null };
   }
   if (line.startsWith('{"timestamp"') && line.includes('"type":"compacted"')) return "boundary";
+  // Antigravity: CHECKPOINT resets the window; PLANNER_RESPONSE records input + cache_read tokens.
+  if (line.includes('"CHECKPOINT"')) {
+    const entry = parse(line);
+    if (entry && entry.type === "CHECKPOINT") return "boundary";
+  }
+  if (line.includes('"PLANNER_RESPONSE"') && line.includes('"input_tokens"')) {
+    const entry = parse(line);
+    if (!entry || entry.type !== "PLANNER_RESPONSE") return null;
+    const tokens = (entry.input_tokens || 0) + (entry.cache_read_tokens || 0);
+    if (tokens > 0) return { tokens, window: null };
+  }
+  // GitHub Copilot: session.truncation reports current tokens and tokenLimit.
+  if (line.includes('"session.compaction"')) {
+    const entry = parse(line);
+    if (entry && entry.type === "session.compaction") return "boundary";
+  }
+  if (line.includes('"session.truncation"')) {
+    const entry = parse(line);
+    const data = entry && entry.type === "session.truncation" && entry.data;
+    if (!data || typeof data !== "object") return null;
+    const tokens = data.postTruncationTokensInMessages ?? data.preTruncationTokensInMessages;
+    if (Number.isFinite(tokens) && tokens > 0) {
+      return { tokens, window: Number.isFinite(data.tokenLimit) && data.tokenLimit > 0 ? data.tokenLimit : null };
+    }
+  }
   return null;
 }
 
@@ -109,9 +159,10 @@ function readWarnedLevel(file) {
   }
 }
 
-export function message({ tokens, window }, level, notifyUser) {
+export function message({ tokens, window }, level, notifyUser, dialect = "standard") {
   const size = `about ${Math.round(tokens / 1000)}k tokens` + (window ? `, ${Math.floor((tokens / window) * 100)}% of the window` : "");
   const name = level === 1 ? "heavy" : "very heavy";
+  const notice = `Context: ${size} (${name}). Compacting or a fresh session would cost much less per step.`;
   const context =
     `Context gauge: this session's context is ${size} (${name}). ` +
     "Every step now re-reads all of it. Do not interrupt the current task for this. " +
@@ -125,36 +176,54 @@ export function message({ tokens, window }, level, notifyUser) {
     "report after a blank line, in at most 25 words in the user's language besides the command. No heading, no bold, " +
     "no explanation of this note. The session-relay skill, if available, describes the choice and the brief. " +
     "If the user prefers to continue as is, continue.";
+  if (dialect === "antigravity") {
+    const injectSteps = [{ systemMessage: { systemMessage: context } }];
+    if (notifyUser) injectSteps.push({ systemMessage: { systemMessage: "", metadata: { user_markdown: notice } } });
+    return { injectSteps };
+  }
+  if (dialect === "copilot") {
+    const output = { additionalContext: context };
+    if (notifyUser) output.systemMessage = notice;
+    return output;
+  }
   const output = { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context } };
-  if (notifyUser) output.systemMessage = `Context: ${size} (${name}). Compacting or a fresh session would cost much less per step.`;
+  if (notifyUser) output.systemMessage = notice;
   return output;
 }
 
 function main() {
   const input = parse(readFileSync(0, "utf8"));
-  if (!input || !input.transcript_path || !input.session_id) return;
+  if (!input) return;
+  const dialect = detectDialect(input);
+  const silent = () => {
+    if (dialect === "antigravity") process.stdout.write("{}");
+  };
+
+  const sessionId = input.session_id || input.sessionId || input.conversationId;
+  const transcriptPath = input.transcript_path || input.transcriptPath;
+  if (!transcriptPath || !sessionId) return silent();
 
   let context;
   try {
-    context = lastContext(input.transcript_path);
+    context = lastContext(transcriptPath);
   } catch {
-    return;
+    return silent();
   }
-  if (!context) return;
+  if (!context) return silent();
 
   const levels = thresholds(context.window);
   const level = levelOf(context.tokens, levels);
-  const file = stateFile(input.session_id);
+  const file = stateFile(sessionId);
   const warned = readWarnedLevel(file);
 
   // After a compaction, lower the mark so the next climb warns again. The 25% margin
   // keeps small dips around a threshold from repeating the same warning.
   const released = levelOf(context.tokens * 1.25, levels);
   if (released < warned) writeFileSync(file, JSON.stringify({ level: released }));
-  if (level === 0 || level <= warned) return;
+  if (level === 0 || level <= warned) return silent();
 
   writeFileSync(file, JSON.stringify({ level }));
-  process.stdout.write(JSON.stringify(message(context, level, process.env.CONTEXT_GAUGE_NOTIFY_USER === "1")));
+  process.stdout.write(JSON.stringify(message(context, level, process.env.CONTEXT_GAUGE_NOTIFY_USER === "1", dialect)));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

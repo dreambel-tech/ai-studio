@@ -291,10 +291,16 @@ function publishedIn(path, ctx) {
 // ---------------------------------------------------------------- session history
 
 // The history of a session is the agent tool's log of its tool calls, one JSON object
-// per line. Two shapes are read: assistant messages holding "tool_use" parts, and
-// "response_item" entries holding function or custom tool calls. Anything else is skipped.
-const HISTORY_ENTRY = /"tool_use"|"function_call"|"custom_tool_call"|"local_shell_call"|"session_meta"|"turn_context"/;
-const CONTENT_FIELDS = new Set(["content", "new_string", "old_string", "new_source", "edits"]);
+// per line. Four shapes are read: Claude Code assistant "tool_use" parts, Codex
+// "response_item" entries, GitHub Copilot session events ("tool.execution_start" and
+// "assistant.message"), and Antigravity "PLANNER_RESPONSE" steps. Anything else is skipped.
+const HISTORY_ENTRY = /"tool_use"|"function_call"|"custom_tool_call"|"local_shell_call"|"session_meta"|"turn_context"|"PLANNER_RESPONSE"|"tool\.execution_start"|"assistant\.message"|"session\.start"/;
+const CONTENT_FIELDS = new Set([
+  "content", "Content", "CodeContent",
+  "new_string", "old_string", "newString", "oldString", "new_str", "old_str",
+  "new_source", "edits", "Target", "Replacement", "TargetContent", "ReplacementContent",
+]);
+const WRITE_TOOL_RE = /(?:write|edit|create|replace)/i;
 // Something the session named counts as its own only if it appeared after the session
 // started; the margin covers a worktree or folder made just before the first entry.
 const EVIDENCE_MARGIN = 15 * 60_000;
@@ -387,6 +393,20 @@ export function branchesIn(text) {
   return found;
 }
 
+function unwrapArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args;
+  const out = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v === "string" && ((v.startsWith('"') && v.endsWith('"')) || v.startsWith("{") || v.startsWith("["))) {
+      const parsed = parse(v);
+      out[k] = parsed !== null ? parsed : v;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 function addCall(history, name, input, cwd) {
   if (typeof input === "string") {
     try {
@@ -404,7 +424,15 @@ function addCall(history, name, input, cwd) {
     for (const text of texts) for (const path of pathsIn(text, base)) history.published.add(path);
     return;
   }
-  if (input && typeof input === "object" && typeof input.file_path === "string" && base) history.written.add(resolve(base, input.file_path));
+  if (input && typeof input === "object") {
+    const direct =
+      typeof input.file_path === "string"
+        ? input.file_path
+        : WRITE_TOOL_RE.test(String(name))
+          ? [input.filePath, input.Path, input.TargetFile, input.path].find((v) => typeof v === "string" && v)
+          : null;
+    if (direct && (base || isAbsolute(direct))) history.written.add(resolve(base || "", direct));
+  }
   for (const text of texts) {
     for (const match of text.matchAll(/^\*\*\* (?:Add|Update) File: (.+)$/gm)) if (base || isAbsolute(match[1].trim())) history.written.add(resolve(base || "", match[1].trim()));
     for (const path of pathsIn(text, base)) history.mentions.add(path);
@@ -420,17 +448,28 @@ export function readHistory(path) {
     let cwd = null;
     for (const line of readLines(file)) {
       if (index === 0 && history.start == null) {
-        const time = /"timestamp":"([^"]+)"/.exec(line);
+        const time = /"(?:timestamp|created_at)":"([^"]+)"/.exec(line);
         if (time && Number.isFinite(Date.parse(time[1]))) history.start = Date.parse(time[1]);
       }
       if (!HISTORY_ENTRY.test(line)) continue;
       const entry = parse(line);
       if (!entry) continue;
       const payload = entry.payload || {};
+      const data = entry.data || {};
       if (entry.type === "session_meta" || entry.type === "turn_context") {
         if (typeof payload.cwd === "string") history.cwds.add((cwd = resolve(payload.cwd)));
         const started = Date.parse(payload.timestamp);
         if (index === 0 && entry.type === "session_meta" && Number.isFinite(started)) history.start = Math.min(history.start ?? Infinity, started);
+      } else if (entry.type === "session.start") {
+        if (typeof data.cwd === "string") history.cwds.add((cwd = resolve(data.cwd)));
+        const started = Date.parse(data.startTime);
+        if (index === 0 && Number.isFinite(started)) history.start = Math.min(history.start ?? Infinity, started);
+      } else if (entry.type === "tool.execution_start" && typeof data.toolName === "string") {
+        addCall(history, data.toolName, data.arguments, cwd);
+      } else if (entry.type === "assistant.message" && Array.isArray(data.toolRequests)) {
+        for (const req of data.toolRequests) if (req && typeof req.name === "string") addCall(history, req.name, req.arguments, cwd);
+      } else if (entry.type === "PLANNER_RESPONSE" && Array.isArray(entry.tool_calls)) {
+        for (const tc of entry.tool_calls) if (tc && typeof tc.name === "string") addCall(history, tc.name, unwrapArgs(tc.args), cwd);
       } else if (entry.type === "assistant" && entry.message && Array.isArray(entry.message.content)) {
         if (typeof entry.cwd === "string") history.cwds.add((cwd = resolve(entry.cwd)));
         for (const part of entry.message.content) if (part && part.type === "tool_use") addCall(history, part.name, part.input, cwd);

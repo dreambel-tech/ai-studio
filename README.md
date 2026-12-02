@@ -12,7 +12,7 @@ claude/plugins/     Claude Code plugins
 claude/statusline/  Claude Code status line
 codex/              Codex adapters
 copilot/            GitHub Copilot adapters (Agent Plugins 1.0)
-antigravity/        Antigravity-only skills
+antigravity/        Antigravity plugins and Antigravity-only skills
 tests/              Tests for the scripts in skills/ and in the adapters
 ```
 
@@ -112,16 +112,20 @@ GitHub Copilot supports [Agent Skills](https://agentskills.io) natively (`.githu
 Code, JetBrains, Visual Studio, and GitHub.com — so you do not need to duplicate instructions into
 `.github/copilot-instructions.md`.
 
-For **VS Code** and **GitHub Copilot CLI**, install the Agent Plugin 1.0 package with hooks from
+For **VS Code** and **GitHub Copilot CLI**, install the Agent Plugin 1.0 packages with hooks from
 [`.github/plugin/marketplace.json`](.github/plugin/marketplace.json):
 
 | Plugin | What it does |
 | --- | --- |
 | [intent-first-work](copilot/plugins/intent-first-work/) | Silent-by-default intent framing, shared blast-radius warnings, and unread local context before edits (`userPromptSubmitted` + `preToolUse`). |
+| [context-gauge](copilot/plugins/context-gauge/) | Tells the session once per level when its context grows heavy, so it can offer a fresh session from a relay brief (`userPromptSubmitted`). |
+| [session-cleanup](copilot/plugins/session-cleanup/) | Gives each session its transcript and the command that lists what it left, with sizes, so it can offer a cleanup (`sessionStart`). |
 
 ```bash
 copilot plugin marketplace add dreambel-tech/ai-studio
 copilot plugin install intent-first-work@ai-studio
+copilot plugin install context-gauge@ai-studio
+copilot plugin install session-cleanup@ai-studio
 ```
 
 VS Code automatically discovers plugins installed via the Copilot CLI. In JetBrains or Visual
@@ -131,8 +135,29 @@ Studio (where plugin hooks are not yet executed natively), use
 ## Antigravity
 
 Antigravity reads the standard `SKILL.md` format from `~/.gemini/config/skills/` (global) or
-`.agents/skills/` (workspace). The shared skills in `skills/` work as-is; Antigravity-only skills
-live under `antigravity/skills/` so other tools do not pull them automatically.
+`.agents/skills/` (workspace), and native plugins from `~/.gemini/config/plugins/` (global) or
+`.agents/plugins/` (workspace).
+
+### Plugins
+
+| Plugin | What it does |
+| --- | --- |
+| [intent-first-work](antigravity/plugins/intent-first-work/) | Silent-by-default intent framing, shared blast-radius warnings, and unread local context around edits (`PreInvocation` + `PreToolUse` + `PostInvocation`). |
+| [context-gauge](antigravity/plugins/context-gauge/) | Reads Antigravity `PLANNER_RESPONSE` token counts and warns once per level (`PreInvocation`), resetting after `CHECKPOINT` compaction. |
+| [session-cleanup](antigravity/plugins/session-cleanup/) | Gives each session its `transcriptPath` and the command that lists what it left, with sizes (`SessionStart`). |
+
+Install a plugin with the Antigravity CLI (or copy its folder into `~/.gemini/config/plugins/`):
+
+```bash
+agy plugin install ./antigravity/plugins/intent-first-work
+agy plugin install ./antigravity/plugins/context-gauge
+agy plugin install ./antigravity/plugins/session-cleanup
+```
+
+### Antigravity-only skills
+
+The shared skills in `skills/` work as-is; Antigravity-only skills live under `antigravity/skills/`
+so other tools do not pull them automatically.
 
 | Skill | What it does |
 | --- | --- |

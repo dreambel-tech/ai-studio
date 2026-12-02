@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// intent-first-work: event-driven UserPromptSubmit + PreToolUse hook for Claude Code, Codex, and GitHub Copilot.
+// intent-first-work: event-driven UserPromptSubmit/PreInvocation + PreToolUse (+ PostInvocation on Antigravity)
+// hook for Claude Code, Codex, GitHub Copilot, and Antigravity.
 // Silent by default (0 tokens on clear tasks and on files with no unread decisions, shared blast radius, or consumers).
 // Adapts guidance to the active model and reasoning effort, and pushes unread local context
-// (decisions, shared blast-radius warnings, external readers, tests, recent git history) right before edits.
+// (decisions, shared blast-radius warnings, external readers, tests, recent git history) around edits.
 // Never blocks or fails a session. The same file ships in claude/plugins/intent-first-work,
-// codex/plugins/intent-first-work, and copilot/plugins/intent-first-work; keep all copies identical (the tests check it).
+// codex/plugins/intent-first-work, copilot/plugins/intent-first-work, and antigravity/plugins/intent-first-work;
+// keep all copies identical (the tests check it).
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
@@ -49,7 +51,7 @@ const GENERIC_BASENAMES = new Set([
 const DOC_EXT = /\.(md|markdown|txt|rst|adoc)$/i;
 const STYLE_EXT = /\.(?:css|scss|sass|less)$/i;
 const GLOBAL_STYLE_RE = /(?:^|[\s{,])(?:::ng-deep|:global\b|mat-[a-z0-9-]+|html\s*[{,:]|body\s*[{,:]|\*\s*\{)/m;
-const DECISION_PATH = /(^|\/)(adr|decisions?|r[eè]gles?|rules?|agents|instructions|architecture|[ée]carts?|sfd|specs?|conventions?|rfcs?|design[-_]?docs?)([^/]*)(\/|$)|(^|\/)(CLAUDE|AGENTS|CONTRIBUTING)\.md$/i;
+const DECISION_PATH = /(^|\/)(adr|decisions?|r[eè]gles?|rules?|agents|instructions|architecture|[ée]carts?|sfd|specs?|conventions?|rfcs?|design[-_]?docs?)([^/]*)(\/|$)|(^|\/)(CLAUDE|AGENTS|GEMINI|CONTRIBUTING)\.md$/i;
 // Root instruction/rule files already auto-loaded by Claude Code, Codex, Copilot, and Antigravity,
 // plus installed skill folders that are not code consumers.
 const AUTO_LOADED_RULE = /^(?:CLAUDE|AGENTS|GEMINI)\.md$|^\.(?:claude|agents|github)\/(?:rules|skills|instructions)\/|^\.github\/copilot-instructions\.md$/i;
@@ -61,7 +63,8 @@ const FRONTIER_MODEL_RE = /(?<![a-z])(?:opus|fable|mythos|sol|astra|carbon)(?![a
 const LOW_EFFORT_RE = /^(low|minimal|none|off)$/i;
 const HIGH_EFFORT_RE = /^(high|xhigh|max|maximum)$/i;
 
-const EDIT_TOOL_RE = /^(?:Edit|MultiEdit|Write|apply_patch|replace_string_in_file|multi_replace_string_in_file|create_file|edit_file|editFile|editFiles)$/i;
+const EDIT_TOOL_RE = /^(?:Edit|MultiEdit|Write|apply_patch|replace_string_in_file|multi_replace_string_in_file|create_file|edit_file|editFile|editFiles|write_file|write_to_file|replace_file_content|multi_replace_file_content)$/i;
+const MODEL_EFFORT_SUFFIX_RE = /-(low|medium|high|xhigh|max)$/i;
 
 const SHORT_ACK_RE = /^(?:yes|yeah|yep|yup|ok|okay|sure|go|go ahead|continue|proceed|do it|looks good|lgtm|ship it|approved|thanks|thank you|thx|merci|oui|ouais|d['’]accord|dac|ça marche|ca marche|ça me va|ca me va|vas[- ]y|parfait|c['’]est bon|c est bon|fais[- ]le|lance|next|retry|again|try again|done|stop|cancel|annule|exact|correct|agreed|sounds good|all good|fine|great|nice|super|top|cool)[\s.,!?:;-]*$/i;
 const SHORT_CONFIRM_PREFIX_RE = /^(?:yes|yeah|yep|yup|ok|okay|sure|oui|ouais|d['’]accord|dac|vas[- ]y|go ahead)\b[\s,.:;!-]/i;
@@ -152,7 +155,41 @@ function extractPathsFromCommand(cmd, repo) {
   return found;
 }
 
-// Inspects a Claude Code transcript or Codex rollout to recover:
+function unwrapToolArgs(args) {
+  if (!args || typeof args !== "object" || Array.isArray(args)) return args || {};
+  const out = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v === "string" && ((v.startsWith('"') && v.endsWith('"')) || v.startsWith("{") || v.startsWith("["))) {
+      const parsed = parseJson(v);
+      out[k] = parsed !== null ? parsed : v;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function recordReadToolCall(info, repo, toolName, rawArgs) {
+  const name = String(toolName || "");
+  const args = typeof rawArgs === "string" ? parseJson(rawArgs) || {} : unwrapToolArgs(rawArgs);
+  if (!args || typeof args !== "object") return;
+  if (/^(?:Read|read_file|open_file|view|view_file|view_file_outline|view_code_item|get_file_contents)$/i.test(name)) {
+    const p = firstString(args.file_path, args.filePath, args.path, args.Path, args.AbsolutePath, args.TargetFile);
+    if (p) {
+      const rel = toRepoRelative(repo, p);
+      if (rel) info.readFiles.add(rel);
+    }
+  } else if (/^(?:Bash|shell|exec_command|run_command|run_in_terminal)$/i.test(name)) {
+    const rawCmd = Array.isArray(args.command)
+      ? args.command.join(" ")
+      : firstString(args.command, args.cmd, args.CommandLine);
+    if (rawCmd) {
+      for (const rel of extractPathsFromCommand(rawCmd, repo)) info.readFiles.add(rel);
+    }
+  }
+}
+
+// Inspects a Claude Code transcript, Codex rollout, Copilot session log, or Antigravity transcript to recover:
 // - active model & reasoning effort / thinking presence
 // - whether the last assistant turn ended by asking the user a question
 // - which repository files the agent has already read in this session
@@ -164,6 +201,7 @@ export function readTranscriptInfo(transcriptPath, repo = null) {
     lastAssistantAskedQuestion: false,
     readFiles: new Set(),
     assistantTurns: 0,
+    userTurns: 0,
   };
   if (!transcriptPath || !existsSync(transcriptPath)) return info;
 
@@ -188,10 +226,53 @@ export function readTranscriptInfo(transcriptPath, repo = null) {
     if (
       (entry.type === "system" && entry.subtype === "compact_boundary") ||
       entry.isCompactSummary === true ||
-      entry.type === "compacted"
+      entry.type === "compacted" ||
+      entry.type === "CHECKPOINT" ||
+      entry.type === "session.compaction" ||
+      (entry.type === "session.truncation" && entry.data && entry.data.tokensRemovedDuringTruncation > 0)
     ) {
       info.readFiles.clear();
       info.lastAssistantAskedQuestion = false;
+      continue;
+    }
+
+    // Antigravity transcript entries.
+    if (entry.type === "USER_INPUT") {
+      info.userTurns++;
+      continue;
+    }
+    if (entry.type === "PLANNER_RESPONSE") {
+      if (typeof entry.model === "string" && entry.model && entry.model !== "auto") {
+        info.model = entry.model;
+        info.assistantTurns++;
+      }
+      if (typeof entry.thinking === "string" && entry.thinking.trim()) info.hasThinking = true;
+      if (typeof entry.content === "string" && entry.content.trim()) lastAssistantText = entry.content;
+      if (Array.isArray(entry.tool_calls)) {
+        for (const tc of entry.tool_calls) {
+          if (tc && typeof tc.name === "string") recordReadToolCall(info, repo, tc.name, tc.args);
+        }
+      }
+      continue;
+    }
+
+    // GitHub Copilot session log entries (VS Code & CLI).
+    if (entry.type === "session.start" && entry.data && typeof entry.data === "object") {
+      if (typeof entry.data.selectedModel === "string" && entry.data.selectedModel) info.model = entry.data.selectedModel;
+      continue;
+    }
+    if (entry.type === "tool.execution_start" && entry.data && typeof entry.data === "object") {
+      recordReadToolCall(info, repo, entry.data.toolName, entry.data.arguments);
+      continue;
+    }
+    if (entry.type === "assistant.message" && entry.data && typeof entry.data === "object") {
+      info.assistantTurns++;
+      if (typeof entry.data.content === "string" && entry.data.content.trim()) lastAssistantText = entry.data.content;
+      if (Array.isArray(entry.data.toolRequests)) {
+        for (const req of entry.data.toolRequests) {
+          if (req && typeof req.name === "string") recordReadToolCall(info, repo, req.name, req.arguments);
+        }
+      }
       continue;
     }
 
@@ -210,17 +291,7 @@ export function readTranscriptInfo(transcriptPath, repo = null) {
             turnHasThinking = true;
           }
           if (block.type === "tool_use") {
-            const tool = String(block.name || "");
-            const inp = block.input || {};
-            if (/^(?:Read|read_file|open_file|view)$/i.test(tool) && typeof inp.file_path === "string") {
-              const rel = toRepoRelative(repo, inp.file_path);
-              if (rel) info.readFiles.add(rel);
-            } else if (/^(?:Read|read_file|open_file|view)$/i.test(tool) && typeof inp.path === "string") {
-              const rel = toRepoRelative(repo, inp.path);
-              if (rel) info.readFiles.add(rel);
-            } else if (/^(?:Bash|shell|run_command)$/i.test(tool) && typeof inp.command === "string") {
-              for (const rel of extractPathsFromCommand(inp.command, repo)) info.readFiles.add(rel);
-            }
+            recordReadToolCall(info, repo, block.name, block.input);
           }
         }
         if (msg.model && msg.model !== "<synthetic>") info.hasThinking = turnHasThinking;
@@ -251,17 +322,7 @@ export function readTranscriptInfo(transcriptPath, repo = null) {
         } else if (p.type === "reasoning") {
           info.hasThinking = true;
         } else if (p.type === "function_call" || p.type === "custom_tool_call") {
-          const name = String(p.name || "");
-          const args = typeof p.arguments === "string" ? parseJson(p.arguments) : p.arguments || {};
-          if (args && typeof args === "object") {
-            if (/^(?:read_file|open_file|Read)$/i.test(name)) {
-              const rel = toRepoRelative(repo, args.path || args.file_path);
-              if (rel) info.readFiles.add(rel);
-            } else if (/^(?:shell|exec_command|bash)$/i.test(name)) {
-              const cmd = Array.isArray(args.command) ? args.command.join(" ") : args.command || args.cmd;
-              for (const rel of extractPathsFromCommand(cmd, repo)) info.readFiles.add(rel);
-            }
-          }
+          recordReadToolCall(info, repo, p.name, p.arguments);
         }
       }
     }
@@ -331,7 +392,12 @@ export function effortOffset({ effort = null, hasThinking = null } = {}) {
 
 // Combines model size (0/1/2) and reasoning effort (-1/0/+1): <=0 guided, 1 standard, >=2 minimal.
 export function classifyModel(model, effortInfo = {}) {
-  const score = modelSizeTier(model) + effortOffset(effortInfo);
+  let effectiveEffort = effortInfo.effort ?? null;
+  if (!effectiveEffort && typeof model === "string") {
+    const suffix = MODEL_EFFORT_SUFFIX_RE.exec(model.trim());
+    if (suffix) effectiveEffort = suffix[1];
+  }
+  const score = modelSizeTier(model) + effortOffset({ ...effortInfo, effort: effectiveEffort });
   if (score <= 0) return "guided";
   if (score >= 2) return "minimal";
   return "standard";
@@ -599,11 +665,11 @@ export function extractEditTargets(toolName, toolInput, repo) {
     targets.push({ path: rel, symbols, isNewFile: forceNew || !exists, editedText: editedText || symbolSource || "" });
   };
 
-  if (/^(?:Edit|replace_string_in_file|edit_file|editFile)$/i.test(name)) {
-    const rawPath = firstString(inp.file_path, inp.filePath, inp.path);
+  if (/^(?:Edit|replace_string_in_file|edit_file|editFile|replace_file_content)$/i.test(name)) {
+    const rawPath = firstString(inp.file_path, inp.filePath, inp.path, inp.Path, inp.TargetFile);
     if (rawPath) {
-      const oldText = firstString(inp.old_string, inp.oldString, inp.old_str) || "";
-      const newText = firstString(inp.new_string, inp.newString, inp.new_str) || "";
+      const oldText = firstString(inp.old_string, inp.oldString, inp.old_str, inp.Target, inp.TargetContent) || "";
+      const newText = firstString(inp.new_string, inp.newString, inp.new_str, inp.Replacement, inp.ReplacementContent) || "";
       const source = [oldText, newText].join("\n");
       pushFile(rawPath, source, { editedText: newText || source });
     }
@@ -612,6 +678,11 @@ export function extractEditTargets(toolName, toolInput, repo) {
     const source = edits.map((e) => `${e?.old_string || ""}\n${e?.new_string || ""}`).join("\n");
     const added = edits.map((e) => e?.new_string || "").join("\n");
     pushFile(inp.file_path, source, { editedText: added || source });
+  } else if (/^multi_replace_file_content$/i.test(name) && typeof inp.TargetFile === "string") {
+    const chunks = Array.isArray(inp.ReplacementChunks) ? inp.ReplacementChunks : [];
+    const source = chunks.map((c) => `${c?.TargetContent || ""}\n${c?.ReplacementContent || ""}`).join("\n");
+    const added = chunks.map((c) => c?.ReplacementContent || "").join("\n");
+    pushFile(inp.TargetFile, source, { editedText: added || source });
   } else if (/^multi_replace_string_in_file$/i.test(name) && Array.isArray(inp.replacements)) {
     const byFile = new Map();
     for (const r of inp.replacements) {
@@ -629,8 +700,8 @@ export function extractEditTargets(toolName, toolInput, repo) {
       const source = entry.source.join("\n");
       pushFile(rawPath, source, { editedText: entry.added.join("\n") || source });
     }
-  } else if (/^(?:Write|create_file)$/i.test(name)) {
-    const rawPath = firstString(inp.file_path, inp.filePath, inp.path);
+  } else if (/^(?:Write|create_file|write_file|write_to_file)$/i.test(name)) {
+    const rawPath = firstString(inp.file_path, inp.filePath, inp.path, inp.Path, inp.TargetFile);
     if (rawPath) {
       const rel = toRepoRelative(repo, rawPath);
       if (rel) {
@@ -642,7 +713,7 @@ export function extractEditTargets(toolName, toolInput, repo) {
             existingText = readFileSync(abs, "utf8").slice(0, MAX_DISK_READ);
           } catch {}
         }
-        const written = firstString(inp.content, inp.new_string, inp.text) || "";
+        const written = firstString(inp.content, inp.Content, inp.CodeContent, inp.new_string, inp.text) || "";
         targets.push({
           path: rel,
           symbols: exists ? extractSymbols(existingText) : [],
@@ -675,12 +746,12 @@ export function extractEditTargets(toolName, toolInput, repo) {
   return targets;
 }
 
-// Finds ancestor AGENTS.md / CLAUDE.md files strictly below repo root (root ones are already auto-loaded).
+// Finds ancestor AGENTS.md / CLAUDE.md / GEMINI.md files strictly below repo root (root ones are already auto-loaded).
 function findScopedRuleFiles(repo, relPath, readFiles) {
   const hits = [];
   let dir = dirname(relPath);
   while (dir && dir !== "." && dir !== "/") {
-    for (const ruleName of ["AGENTS.md", "CLAUDE.md"]) {
+    for (const ruleName of ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]) {
       const candidate = normalizePosix(join(dir, ruleName));
       if (candidate === relPath || readFiles.has(candidate)) continue;
       const abs = join(repo, candidate);
@@ -900,12 +971,21 @@ function loadState(file) {
       return {
         promptTurn: Number(parsed.promptTurn) || 0,
         lastPromptNudgeTurn: Number(parsed.lastPromptNudgeTurn) || 0,
+        lastPromptKey: typeof parsed.lastPromptKey === "string" ? parsed.lastPromptKey : "",
         nudgedFiles: Array.isArray(parsed.nudgedFiles) ? parsed.nudgedFiles : [],
         shownDecisions: Array.isArray(parsed.shownDecisions) ? parsed.shownDecisions : [],
+        pendingContext: Array.isArray(parsed.pendingContext) ? parsed.pendingContext : [],
       };
     }
   } catch {}
-  return { promptTurn: 0, lastPromptNudgeTurn: 0, nudgedFiles: [], shownDecisions: [] };
+  return {
+    promptTurn: 0,
+    lastPromptNudgeTurn: 0,
+    lastPromptKey: "",
+    nudgedFiles: [],
+    shownDecisions: [],
+    pendingContext: [],
+  };
 }
 
 function saveState(file, state) {
@@ -914,43 +994,72 @@ function saveState(file, state) {
   } catch {}
 }
 
-// Normalizes hook payloads across Claude Code, Codex, VS Code Copilot (PascalCase), and Copilot CLI (camelCase).
+// Normalizes hook payloads across Claude Code, Codex, VS Code Copilot (PascalCase),
+// Copilot CLI (camelCase), and Antigravity (camelCase with conversationId / PreInvocation / PostInvocation).
 export function normalizeHookInput(input) {
   if (!input || typeof input !== "object") return null;
 
   const hasStandardEvent = typeof input.hook_event_name === "string" && input.hook_event_name.length > 0;
   const rawEvent = input.hook_event_name || input.hookEventName || input.event || "";
+  const isAntigravity =
+    !hasStandardEvent &&
+    (typeof input.conversationId === "string" ||
+      Array.isArray(input.workspacePaths) ||
+      typeof input.artifactDirectoryPath === "string" ||
+      /^(?:PreInvocation|PostInvocation)$/i.test(rawEvent) ||
+      (input.toolCall && typeof input.toolCall === "object"));
+
   let event = null;
   if (/^UserPromptSubmit(?:ted)?$/i.test(rawEvent)) event = "UserPromptSubmit";
+  else if (/^PreInvocation$/i.test(rawEvent)) event = "PreInvocation";
+  else if (/^PostInvocation$/i.test(rawEvent)) event = "PostInvocation";
   else if (/^PreToolUse$/i.test(rawEvent)) event = "PreToolUse";
   else if (!rawEvent) {
-    if (typeof input.toolName === "string" || typeof input.tool_name === "string") event = "PreToolUse";
-    else if (typeof input.prompt === "string" || typeof input.user_prompt === "string") event = "UserPromptSubmit";
+    if (typeof input.toolName === "string" || typeof input.tool_name === "string" || (input.toolCall && typeof input.toolCall.name === "string")) {
+      event = "PreToolUse";
+    } else if (typeof input.prompt === "string" || typeof input.user_prompt === "string") {
+      event = "UserPromptSubmit";
+    }
   }
   if (!event) return null;
 
   const isCopilotCamel =
     !hasStandardEvent &&
+    !isAntigravity &&
     (typeof input.toolName === "string" ||
       typeof input.sessionId === "string" ||
       typeof input.hookEventName === "string" ||
       input.toolArgs !== undefined);
 
+  const rawModel = firstString(input.model, input.modelName);
+  const model = rawModel && rawModel.toLowerCase() !== "auto" ? rawModel : null;
+
   return {
-    dialect: isCopilotCamel ? "copilot" : "standard",
+    dialect: isAntigravity ? "antigravity" : isCopilotCamel ? "copilot" : "standard",
     event,
-    sessionId: firstString(input.session_id, input.sessionId),
+    sessionId: firstString(input.session_id, input.sessionId, input.conversationId),
     transcriptPath: firstString(input.transcript_path, input.transcriptPath),
-    cwd: firstString(input.cwd),
-    prompt: typeof input.prompt === "string" ? input.prompt : typeof input.user_prompt === "string" ? input.user_prompt : "",
-    toolName: firstString(input.tool_name, input.toolName) || "",
-    toolInput: input.tool_input ?? input.toolArgs ?? input.toolInput ?? {},
-    model: firstString(input.model),
+    cwd: firstString(input.cwd, Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : null),
+    prompt:
+      typeof input.prompt === "string"
+        ? input.prompt
+        : typeof input.user_prompt === "string"
+          ? input.user_prompt
+          : typeof input.lastUserInput === "string"
+            ? input.lastUserInput
+            : "",
+    toolName: firstString(input.tool_name, input.toolName, input.toolCall?.name) || "",
+    toolInput: input.tool_input ?? input.toolArgs ?? input.toolInput ?? input.toolCall?.args ?? {},
+    model,
     effort: firstString(input.reasoning_effort, input.effort, input.reasoningEffort),
+    initialNumSteps: typeof input.initialNumSteps === "number" ? input.initialNumSteps : null,
   };
 }
 
 function formatHookOutput(dialect, event, text) {
+  if (dialect === "antigravity") {
+    return { injectSteps: [{ systemMessage: { systemMessage: text } }] };
+  }
   if (dialect === "copilot") {
     return event === "PreToolUse"
       ? { permissionDecision: "allow", additionalContext: text }
@@ -959,22 +1068,32 @@ function formatHookOutput(dialect, event, text) {
   return { hookSpecificOutput: { hookEventName: event, additionalContext: text } };
 }
 
+function silentOutput(dialect, event) {
+  if (dialect !== "antigravity") return null;
+  if (event === "PreToolUse") return { decision: "allow" };
+  return {};
+}
+
 export function handleHook(input, options = {}) {
   const norm = normalizeHookInput(input);
   if (!norm) return null;
 
   const { dialect, event } = norm;
   const t0 = performance.now();
-  const finish = (output, profile, reason) => {
+  const finish = (output, profile, reason, triggeredOverride = null) => {
     const context = output
-      ? output.hookSpecificOutput?.additionalContext ?? output.additionalContext ?? ""
+      ? output.hookSpecificOutput?.additionalContext ??
+        output.additionalContext ??
+        output.injectSteps?.[0]?.systemMessage?.systemMessage ??
+        ""
       : "";
+    const triggered = triggeredOverride !== null ? triggeredOverride : Boolean(context);
     logTelemetry(
       {
         event,
         dialect,
         profile,
-        triggered: Boolean(output),
+        triggered,
         reason,
         chars: context.length,
         latencyMs: Math.round((performance.now() - t0) * 10) / 10,
@@ -983,28 +1102,51 @@ export function handleHook(input, options = {}) {
     );
     return output;
   };
+  const silent = (profile, reason) => finish(silentOutput(dialect, event), profile, reason, false);
 
-  // Fast exit for non-edit tools (important in Copilot where preToolUse fires on every tool call).
+  const env = options.env || process.env;
+  const file = norm.sessionId ? stateFile(norm.sessionId, options.dataDir, env) : null;
+
+  // Fast exit for Antigravity PostInvocation: flush any unread context queued by PreToolUse without spawning git.
+  if (event === "PostInvocation") {
+    if (!file) return silent("skipped", "no_pending_context");
+    const state = loadState(file);
+    if (!state.pendingContext.length) return silent("skipped", "no_pending_context");
+    const text = state.pendingContext.join("\n\n");
+    state.pendingContext = [];
+    saveState(file, state);
+    return finish(formatHookOutput(dialect, event, text), "flushed", "unread_context", true);
+  }
+
+  // Fast exit for non-edit tools (important in Copilot/Antigravity where PreToolUse may fire on other tools).
   if (event === "PreToolUse" && !EDIT_TOOL_RE.test(norm.toolName)) {
-    return finish(null, "skipped", "non_edit_tool");
+    return silent("skipped", "non_edit_tool");
   }
 
   const cwd = norm.cwd || options.cwd || process.cwd();
   const repo = repoRoot(cwd);
   const transcript = readTranscriptInfo(norm.transcriptPath, repo);
   const profile = detectProfile({ model: norm.model, effort: norm.effort }, transcript, options);
-  if (profile === "off") return finish(null, profile, "profile_off");
+  if (profile === "off") return silent(profile, "profile_off");
 
-  const env = options.env || process.env;
-  const file = norm.sessionId ? stateFile(norm.sessionId, options.dataDir, env) : null;
-  const state = file ? loadState(file) : { promptTurn: 0, lastPromptNudgeTurn: 0, nudgedFiles: [], shownDecisions: [] };
+  const state = file
+    ? loadState(file)
+    : { promptTurn: 0, lastPromptNudgeTurn: 0, lastPromptKey: "", nudgedFiles: [], shownDecisions: [], pendingContext: [] };
 
-  if (event === "UserPromptSubmit") {
+  if (event === "UserPromptSubmit" || event === "PreInvocation") {
+    if (event === "PreInvocation") {
+      const promptKey = `${transcript.userTurns}:${norm.initialNumSteps ?? ""}:${norm.prompt}`;
+      if (state.lastPromptKey === promptKey) {
+        return silent(profile, "same_prompt_turn");
+      }
+      state.lastPromptKey = promptKey;
+    }
+
     state.promptTurn += 1;
     const cooledDown = state.lastPromptNudgeTurn > 0 && state.promptTurn - state.lastPromptNudgeTurn <= 1;
     if (cooledDown) {
       if (file) saveState(file, state);
-      return finish(null, profile, "cooldown");
+      return silent(profile, "cooldown");
     }
 
     const signal = analyzePrompt(norm.prompt, { lastAssistantAskedQuestion: transcript.lastAssistantAskedQuestion });
@@ -1016,18 +1158,18 @@ export function handleHook(input, options = {}) {
         : signal
           ? "profile_silent"
           : "clear_prompt";
-      return finish(null, profile, silentReason);
+      return silent(profile, silentReason);
     }
 
     state.lastPromptNudgeTurn = state.promptTurn;
     if (file) saveState(file, state);
-    return finish(formatHookOutput(dialect, event, text), profile, signal.reason);
+    return finish(formatHookOutput(dialect, event, text), profile, signal.reason, true);
   }
 
   // PreToolUse
-  if (!repo) return finish(null, profile, "no_repo");
+  if (!repo) return silent(profile, "no_repo");
   const targets = extractEditTargets(norm.toolName, norm.toolInput, repo);
-  if (!targets.length) return finish(null, profile, "no_targets");
+  if (!targets.length) return silent(profile, "no_targets");
 
   const alreadyNudged = new Set(state.nudgedFiles);
   const shownDecisions = new Set(state.shownDecisions);
@@ -1046,12 +1188,21 @@ export function handleHook(input, options = {}) {
     blocks.push(formatted);
   }
 
-  if (!blocks.length) return finish(null, profile, "deduped_or_silent");
+  if (!blocks.length) return silent(profile, "deduped_or_silent");
 
   state.nudgedFiles = [...alreadyNudged];
   state.shownDecisions = [...shownDecisions];
+
+  // Antigravity PreToolUse can only allow/deny/ask (no additionalContext field); queue the unread context
+  // so PostInvocation injects it via injectSteps immediately after the edit tool completes.
+  if (dialect === "antigravity") {
+    state.pendingContext.push(...blocks);
+    if (file) saveState(file, state);
+    return finish({ decision: "allow" }, profile, "unread_context_queued", true);
+  }
+
   if (file) saveState(file, state);
-  return finish(formatHookOutput(dialect, event, blocks.join("\n\n")), profile, "unread_context");
+  return finish(formatHookOutput(dialect, event, blocks.join("\n\n")), profile, "unread_context", true);
 }
 
 function main() {

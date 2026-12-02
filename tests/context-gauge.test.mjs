@@ -11,7 +11,36 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COPIES = {
   claude: join(ROOT, "claude", "plugins", "context-gauge", "hooks", "context-gauge.mjs"),
   codex: join(ROOT, "codex", "plugins", "context-gauge", "hooks", "context-gauge.mjs"),
+  copilot: join(ROOT, "copilot", "plugins", "context-gauge", "com.github.copilot", "hooks", "context-gauge.mjs"),
+  antigravity: join(ROOT, "antigravity", "plugins", "context-gauge", "hooks", "context-gauge.mjs"),
 };
+
+// An Antigravity transcript line for a request of `tokens` context (uncached + cached).
+function antigravityTurn(tokens) {
+  return JSON.stringify({
+    step_index: 1,
+    source: "MODEL",
+    type: "PLANNER_RESPONSE",
+    model: "gemini-4-neon-high",
+    input_tokens: 1000,
+    cache_read_tokens: tokens - 1000,
+    output_tokens: 120,
+  });
+}
+
+// A Copilot CLI session-state line reporting token count and window.
+function copilotTurn(tokens, limit = 128_000) {
+  return JSON.stringify({
+    type: "session.truncation",
+    data: {
+      tokenLimit: limit,
+      preTruncationTokensInMessages: tokens,
+      postTruncationTokensInMessages: tokens,
+      tokensRemovedDuringTruncation: 0,
+    },
+    timestamp: "2026-12-02T22:00:00.000Z",
+  });
+}
 
 // A Claude Code transcript line for a request of `tokens` context.
 function claudeTurn(tokens, extra = {}) {
@@ -69,8 +98,29 @@ function setup(script) {
   return { run, add };
 }
 
-test("the Claude and Codex plugins ship the same script", () => {
-  assert.equal(readFileSync(COPIES.claude, "utf8"), readFileSync(COPIES.codex, "utf8"));
+test("the Claude, Codex, Copilot, and Antigravity plugins ship the same script", () => {
+  const canonical = readFileSync(COPIES.claude, "utf8");
+  for (const [name, file] of Object.entries(COPIES)) {
+    assert.equal(readFileSync(file, "utf8"), canonical, `${name} copy of context-gauge.mjs`);
+  }
+});
+
+test("the Copilot and Antigravity context-gauge manifests and hooks.json are valid", () => {
+  const marketplace = JSON.parse(readFileSync(join(ROOT, ".github", "plugin", "marketplace.json"), "utf8"));
+  assert.equal(marketplace.plugins.find((p) => p.name === "context-gauge").source, "./copilot/plugins/context-gauge");
+
+  const copManifest = JSON.parse(readFileSync(join(ROOT, "copilot", "plugins", "context-gauge", "plugin.json"), "utf8"));
+  assert.equal(copManifest.$schema, "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json");
+  assert.equal(copManifest.name, "context-gauge");
+  const copHooks = JSON.parse(readFileSync(join(ROOT, "copilot", "plugins", "context-gauge", "com.github.copilot", "hooks", "hooks.json"), "utf8"));
+  assert.equal(copHooks.version, 1);
+  assert.ok(copHooks.hooks.userPromptSubmitted[0].bash.includes("context-gauge.mjs"));
+  assert.ok(copHooks.hooks.userPromptSubmitted[0].powershell.includes("context-gauge.mjs"));
+
+  const agyManifest = JSON.parse(readFileSync(join(ROOT, "antigravity", "plugins", "context-gauge", "plugin.json"), "utf8"));
+  assert.equal(agyManifest.name, "context-gauge");
+  const agyHooks = JSON.parse(readFileSync(join(ROOT, "antigravity", "plugins", "context-gauge", "hooks.json"), "utf8"));
+  assert.ok(agyHooks["context-gauge"].PreInvocation[0].command.includes("context-gauge.mjs"));
 });
 
 for (const [name, script] of Object.entries(COPIES)) {
@@ -190,3 +240,71 @@ for (const [name, script] of Object.entries(COPIES)) {
     assert.equal(run({}, ""), null);
   });
 }
+
+test("antigravity: reads PLANNER_RESPONSE tokens, resets on CHECKPOINT, and outputs injectSteps or {}", () => {
+  const dir = tempDir("context-gauge-agy-");
+  const transcript = join(dir, "transcript.jsonl");
+  const data = join(dir, "data");
+  writeFileSync(transcript, antigravityTurn(120_000) + "\n");
+  const payload = JSON.stringify({
+    conversationId: "conv-agy-1",
+    transcriptPath: transcript,
+    hookEventName: "PreInvocation",
+    workspacePaths: [ROOT],
+  });
+  const invoke = (env = {}) => {
+    const res = spawnSync("node", [COPIES.antigravity], {
+      input: payload,
+      env: { ...process.env, PLUGIN_DATA: data, CLAUDE_PLUGIN_DATA: "", CONTEXT_GAUGE_LEVELS: "", CONTEXT_GAUGE_NOTIFY_USER: "", ...env },
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return JSON.parse(res.stdout);
+  };
+
+  // Below threshold -> empty JSON object (required by Antigravity hook contract).
+  assert.deepEqual(invoke(), {});
+
+  // Crosses level 1 -> injectSteps with systemMessage + optional user_markdown.
+  appendFileSync(transcript, antigravityTurn(280_000) + "\n");
+  const warned = invoke({ CONTEXT_GAUGE_NOTIFY_USER: "1" });
+  assert.equal(warned.injectSteps.length, 2);
+  assert.match(warned.injectSteps[0].systemMessage.systemMessage, /about 280k tokens \(heavy\)/);
+  assert.match(warned.injectSteps[1].systemMessage.metadata.user_markdown, /^Context: about 280k tokens \(heavy\)/);
+
+  // Deduplicated on subsequent PreInvocation at same level.
+  assert.deepEqual(invoke(), {});
+
+  // CHECKPOINT acts as a compaction boundary; after dropping and climbing again, warns again.
+  appendFileSync(transcript, JSON.stringify({ step_index: 5, source: "SYSTEM", type: "CHECKPOINT", content: "summary" }) + "\n");
+  assert.deepEqual(invoke(), {});
+  appendFileSync(transcript, antigravityTurn(40_000) + "\n");
+  assert.deepEqual(invoke(), {});
+  appendFileSync(transcript, antigravityTurn(270_000) + "\n");
+  const warnedAgain = invoke();
+  assert.match(warnedAgain.injectSteps[0].systemMessage.systemMessage, /about 270k tokens \(heavy\)/);
+});
+
+test("copilot: reads session.truncation tokens and outputs camelCase additionalContext for CLI", () => {
+  const dir = tempDir("context-gauge-cop-");
+  const transcript = join(dir, "session.jsonl");
+  const data = join(dir, "data");
+  writeFileSync(transcript, copilotTurn(50_000, 128_000) + "\n");
+  const invoke = (payload, env = {}) => {
+    const res = spawnSync("node", [COPIES.copilot], {
+      input: JSON.stringify(payload),
+      env: { ...process.env, PLUGIN_DATA: data, CLAUDE_PLUGIN_DATA: "", CONTEXT_GAUGE_LEVELS: "", CONTEXT_GAUGE_NOTIFY_USER: "", ...env },
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 0, res.stderr);
+    return res.stdout ? JSON.parse(res.stdout) : null;
+  };
+
+  assert.equal(invoke({ sessionId: "cop-1", transcriptPath: transcript, timestamp: Date.now() }), null);
+
+  // 80k / 128k = 62% >= 60% small-window threshold.
+  appendFileSync(transcript, copilotTurn(80_000, 128_000) + "\n");
+  const out = invoke({ sessionId: "cop-1", transcriptPath: transcript, timestamp: Date.now() });
+  assert.equal(out.hookSpecificOutput, undefined);
+  assert.match(out.additionalContext, /about 80k tokens, 62% of the window \(heavy\)/);
+});

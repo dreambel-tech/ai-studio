@@ -1,0 +1,11 @@
+{
+  "context-gauge": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/context-gauge.mjs",
+        "timeout": 10
+      }
+    ]
+  }
+}

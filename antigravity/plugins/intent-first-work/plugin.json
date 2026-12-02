@@ -1,0 +1,12 @@
+{
+  "name": "intent-first-work",
+  "displayName": "Intent-First Work",
+  "version": "0.3.1",
+  "description": "Silent-by-default intent and coherence plugin: adapts guidance to model capability on ambiguous or structural prompts, and surfaces unread local decisions, shared blast-radius warnings, and consumers around edits. Never blocks.",
+  "author": {
+    "name": "Dreambel Tech",
+    "url": "https://github.com/dreambel-tech"
+  },
+  "homepage": "https://github.com/dreambel-tech/ai-studio/tree/main/antigravity/plugins/intent-first-work",
+  "repository": "https://github.com/dreambel-tech/ai-studio"
+}

@@ -13,6 +13,7 @@ const HOOKS = {
   claude: join(plugin("claude"), "hooks", "intent-first-work.mjs"),
   codex: join(plugin("codex"), "hooks", "intent-first-work.mjs"),
   copilot: join(plugin("copilot"), "com.github.copilot", "hooks", "intent-first-work.mjs"),
+  antigravity: join(plugin("antigravity"), "hooks", "intent-first-work.mjs"),
 };
 const INSTRUCTIONS = join(ROOT, "instructions", "intent-first-work.md");
 const SKILL = join(ROOT, "skills", "intent-first-work");
@@ -90,11 +91,13 @@ function codexMeta(model, effort) {
   return JSON.stringify({ type: "turn_context", payload: { model, effort } });
 }
 
-test("the Claude, Codex, and Copilot plugins ship the same hook and only the intent-first-work skill", () => {
-  assert.equal(readFileSync(HOOKS.claude, "utf8"), readFileSync(HOOKS.codex, "utf8"));
-  assert.equal(readFileSync(HOOKS.claude, "utf8"), readFileSync(HOOKS.copilot, "utf8"));
+test("the Claude, Codex, Copilot, and Antigravity plugins ship the same hook and only the intent-first-work skill", () => {
+  const canonical = readFileSync(HOOKS.claude, "utf8");
+  for (const [tool, hook] of Object.entries(HOOKS)) {
+    assert.equal(readFileSync(hook, "utf8"), canonical, `${tool} copy of intent-first-work.mjs`);
+  }
   assert.equal(readFileSync(join(plugin("codex"), "instructions", "intent-first-work.md"), "utf8"), readFileSync(INSTRUCTIONS, "utf8"));
-  for (const tool of ["claude", "codex", "copilot"]) {
+  for (const tool of ["claude", "codex", "copilot", "antigravity"]) {
     const skillsDir = join(plugin(tool), "skills");
     assert.deepEqual(readdirSync(skillsDir), ["intent-first-work"], `${tool} plugin must ship only intent-first-work`);
     const copy = join(skillsDir, "intent-first-work");
@@ -103,6 +106,28 @@ test("the Claude, Codex, and Copilot plugins ship the same hook and only the int
       assert.equal(readFileSync(join(copy, file), "utf8"), readFileSync(join(SKILL, file), "utf8"), `${tool} copy of ${file}`);
     }
   }
+});
+
+test("the Antigravity plugin manifest and root hooks.json are valid", () => {
+  const manifest = JSON.parse(readFileSync(join(plugin("antigravity"), "plugin.json"), "utf8"));
+  assert.equal(manifest.name, "intent-first-work");
+  assert.equal(manifest.author.name, "Dreambel Tech");
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  const allowedTopLevel = new Set([
+    "name", "displayName", "description", "version", "author", "homepage", "repository", "logo", "suggestedPrompts", "disabled",
+  ]);
+  for (const key of Object.keys(manifest)) {
+    assert.ok(allowedTopLevel.has(key), `unexpected Antigravity plugin.json property: ${key}`);
+  }
+
+  const hooks = JSON.parse(readFileSync(join(plugin("antigravity"), "hooks.json"), "utf8"));
+  const spec = hooks["intent-first-work"];
+  assert.equal(spec.SessionStart, undefined);
+  assert.ok(spec.PreInvocation[0].command.includes("intent-first-work.mjs"));
+  assert.ok(spec.PreToolUse[0].matcher.includes("edit_file"));
+  assert.ok(spec.PreToolUse[0].matcher.includes("replace_file_content"));
+  assert.ok(spec.PreToolUse[0].hooks[0].command.includes("intent-first-work.mjs"));
+  assert.ok(spec.PostInvocation[0].command.includes("intent-first-work.mjs"));
 });
 
 test("the GitHub Copilot marketplace, Agent Plugins 1.0 manifest, and hooks.json are valid", () => {
@@ -818,4 +843,216 @@ test("GitHub Copilot CLI (camelCase) and VS Code Copilot edit tools work seamles
     { PLUGIN_DATA: data },
   );
   assert.match(vscodeMulti.hookSpecificOutput.additionalContext, /src\/billing\/view\.ts/);
+});
+
+test("Antigravity PreInvocation, PreToolUse, PostInvocation, model effort suffix, and CHECKPOINT compaction work end-to-end", () => {
+  const repo = makeRepo(
+    {
+      "docs/decisions/0001-billing.md": "# Billing\nAlways keep formatInvoiceValue integer.\n",
+      "src/billing/GEMINI.md": "# Billing module\nPreserve integer cents.\n",
+      "src/billing/format.ts": "export function formatInvoiceValue(v: number) { return String(v); }\n",
+      "src/billing/view.ts": "import { formatInvoiceValue } from './format.ts';\nexport const out = formatInvoiceValue(10);\n",
+    },
+    "keep invoice IDs integer",
+  );
+  const data = tempDir("ifw-agy-");
+  const transcript = join(data, "transcript.jsonl");
+  writeFileSync(
+    transcript,
+    [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", content: "improve billing formatting" }),
+      JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", model: "gemini-4-neon-low", content: "Ready." }),
+    ].join("\n") + "\n",
+  );
+
+  // Model suffix effort classification: gemini-4-neon-high -> minimal, gemini-4-neon-low -> guided.
+  assert.equal(mod.classifyModel("gemini-4-neon-high"), "minimal");
+  assert.equal(mod.classifyModel("gemini-4-neon-low"), "guided");
+
+  // 1. PreInvocation on ambiguous prompt with modelName="auto" falls back to transcript model (gemini-4-neon-low -> guided).
+  const pre1 = runHook(
+    HOOKS.antigravity,
+    {
+      conversationId: "conv-agy-1",
+      workspacePaths: [repo],
+      transcriptPath: transcript,
+      modelName: "auto",
+      lastUserInput: "improve billing formatting across all fields",
+      hookEventName: "PreInvocation",
+      invocationNum: 1,
+      initialNumSteps: 1,
+      cwd: repo,
+    },
+    { PLUGIN_DATA: data },
+  );
+  assert.match(pre1.injectSteps[0].systemMessage.systemMessage, /Intent first:/);
+  assert.match(pre1.injectSteps[0].systemMessage.systemMessage, /state the real goal in 1 sentence/);
+
+  // 2. Repeated mid-turn PreInvocation for same user prompt -> immediate {}.
+  const preMidTurn = runHook(
+    HOOKS.antigravity,
+    {
+      conversationId: "conv-agy-1",
+      workspacePaths: [repo],
+      transcriptPath: transcript,
+      modelName: "auto",
+      lastUserInput: "improve billing formatting across all fields",
+      hookEventName: "PreInvocation",
+      invocationNum: 2,
+      initialNumSteps: 1,
+      cwd: repo,
+    },
+    { PLUGIN_DATA: data },
+  );
+  assert.deepEqual(preMidTurn, {});
+
+  // 3. PreToolUse on non-edit tool -> immediate { decision: "allow" }.
+  assert.deepEqual(
+    runHook(
+      HOOKS.antigravity,
+      {
+        conversationId: "conv-agy-1",
+        workspacePaths: [repo],
+        transcriptPath: transcript,
+        hookEventName: "PreToolUse",
+        toolCall: { id: "t1", name: "read_file", args: { Path: join(repo, "src/billing/format.ts") } },
+        cwd: repo,
+      },
+      { PLUGIN_DATA: data },
+    ),
+    { decision: "allow" },
+  );
+
+  // 4. PreToolUse on edit_file -> returns { decision: "allow" } and queues unread context (including scoped GEMINI.md).
+  const preEdit = runHook(
+    HOOKS.antigravity,
+    {
+      conversationId: "conv-agy-1",
+      workspacePaths: [repo],
+      transcriptPath: transcript,
+      hookEventName: "PreToolUse",
+      toolCall: {
+        id: "t2",
+        name: "edit_file",
+        args: {
+          Path: join(repo, "src/billing/format.ts"),
+          Target: "export function formatInvoiceValue(v: number) { return String(v); }",
+          Replacement: "export function formatInvoiceValue(v: number) { return v.toFixed(2); }",
+        },
+      },
+      cwd: repo,
+    },
+    { PLUGIN_DATA: data },
+  );
+  assert.deepEqual(preEdit, { decision: "allow" });
+
+  // 5. PostInvocation flushes the queued unread context via injectSteps.
+  const post1 = runHook(
+    HOOKS.antigravity,
+    {
+      conversationId: "conv-agy-1",
+      workspacePaths: [repo],
+      transcriptPath: transcript,
+      hookEventName: "PostInvocation",
+      invocationNum: 2,
+      initialNumSteps: 1,
+      cwd: repo,
+    },
+    { PLUGIN_DATA: data },
+  );
+  const injected = post1.injectSteps[0].systemMessage.systemMessage;
+  assert.match(injected, /docs\/decisions\/0001-billing\.md/);
+  assert.match(injected, /src\/billing\/GEMINI\.md/);
+  assert.match(injected, /src\/billing\/view\.ts/);
+
+  // 6. Next PostInvocation with nothing queued -> {}.
+  assert.deepEqual(
+    runHook(
+      HOOKS.antigravity,
+      {
+        conversationId: "conv-agy-1",
+        workspacePaths: [repo],
+        transcriptPath: transcript,
+        hookEventName: "PostInvocation",
+        cwd: repo,
+      },
+      { PLUGIN_DATA: data },
+    ),
+    {},
+  );
+
+  // 7. Transcript read_file tracking + CHECKPOINT reset.
+  const readTranscript = join(data, "agy-read.jsonl");
+  writeFileSync(
+    readTranscript,
+    JSON.stringify({
+      step_index: 1,
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      model: "gemini-4-neon-high",
+      tool_calls: [
+        { name: "read_file", args: { Path: JSON.stringify(join(repo, "docs/decisions/0001-billing.md")) } },
+        { name: "read_file", args: { Path: JSON.stringify(join(repo, "src/billing/GEMINI.md")) } },
+        { name: "read_file", args: { Path: JSON.stringify(join(repo, "src/billing/view.ts")) } },
+      ],
+    }) + "\n",
+  );
+  runHook(
+    HOOKS.antigravity,
+    {
+      conversationId: "conv-agy-read",
+      workspacePaths: [repo],
+      transcriptPath: readTranscript,
+      hookEventName: "PreToolUse",
+      toolCall: {
+        id: "t3",
+        name: "replace_file_content",
+        args: {
+          TargetFile: join(repo, "src/billing/format.ts"),
+          TargetContent: "formatInvoiceValue",
+          ReplacementContent: "formatInvoiceValue",
+        },
+      },
+      cwd: repo,
+    },
+    { PLUGIN_DATA: data },
+  );
+  // All references were already read -> nothing queued -> PostInvocation returns {}.
+  assert.deepEqual(
+    runHook(
+      HOOKS.antigravity,
+      { conversationId: "conv-agy-read", hookEventName: "PostInvocation", cwd: repo },
+      { PLUGIN_DATA: data },
+    ),
+    {},
+  );
+
+  // After CHECKPOINT compaction, previously read references resurface in a new session/after reset.
+  appendFileSync(readTranscript, JSON.stringify({ step_index: 2, source: "SYSTEM", type: "CHECKPOINT", content: "compacted" }) + "\n");
+  runHook(
+    HOOKS.antigravity,
+    {
+      conversationId: "conv-agy-after-cp",
+      workspacePaths: [repo],
+      transcriptPath: readTranscript,
+      hookEventName: "PreToolUse",
+      toolCall: {
+        id: "t4",
+        name: "replace_file_content",
+        args: {
+          TargetFile: join(repo, "src/billing/format.ts"),
+          TargetContent: "formatInvoiceValue",
+          ReplacementContent: "formatInvoiceValue",
+        },
+      },
+      cwd: repo,
+    },
+    { PLUGIN_DATA: data },
+  );
+  const afterCp = runHook(
+    HOOKS.antigravity,
+    { conversationId: "conv-agy-after-cp", hookEventName: "PostInvocation", cwd: repo },
+    { PLUGIN_DATA: data },
+  );
+  assert.match(afterCp.injectSteps[0].systemMessage.systemMessage, /docs\/decisions\/0001-billing\.md/);
 });

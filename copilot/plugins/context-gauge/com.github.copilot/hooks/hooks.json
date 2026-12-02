@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "node \"${PLUGIN_ROOT}/com.github.copilot/hooks/context-gauge.mjs\"",
+        "powershell": "node \"${PLUGIN_ROOT}/com.github.copilot/hooks/context-gauge.mjs\"",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

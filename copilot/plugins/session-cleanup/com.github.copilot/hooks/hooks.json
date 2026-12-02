@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "node \"${PLUGIN_ROOT}/com.github.copilot/hooks/session-cleanup.mjs\"",
+        "powershell": "node \"${PLUGIN_ROOT}/com.github.copilot/hooks/session-cleanup.mjs\"",
+        "timeoutSec": 10
+      }
+    ]
+  }
+}

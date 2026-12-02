@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "session-cleanup",
+  "version": "0.1.1",
+  "description": "At the start of each session, gives it the path of its history and the command that lists what it left on the computer (worktrees, merged branches, browser profiles, copied env files), with sizes, so it can offer a cleanup at the end of each unit of work. Never blocks, never deletes.",
+  "author": {
+    "name": "Dreambel Tech",
+    "url": "https://github.com/dreambel-tech"
+  },
+  "homepage": "https://github.com/dreambel-tech/ai-studio/tree/main/copilot/plugins/session-cleanup",
+  "repository": "https://github.com/dreambel-tech/ai-studio",
+  "license": "MIT",
+  "keywords": ["cleanup", "worktrees", "branches", "disk", "session", "session-start"]
+}

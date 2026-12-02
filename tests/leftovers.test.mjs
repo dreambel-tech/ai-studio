@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { SECRET_FILE, branchesIn, formatBytes, isInside, parseDockerSize, parseStatus, pathsIn, samePath } from "../skills/session-cleanup/scripts/leftovers.mjs";
+import { SECRET_FILE, branchesIn, formatBytes, isInside, parseDockerSize, parseStatus, pathsIn, readHistory, samePath } from "../skills/session-cleanup/scripts/leftovers.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(ROOT, "skills", "session-cleanup", "scripts", "leftovers.mjs");
@@ -477,4 +477,47 @@ test("finds the branches a command creates", () => {
   assert.deepEqual(found("git branch d main; git branch -D e; git branch --format=x; git branch && ls"), ["d"]);
   assert.deepEqual(found(String.raw`await tools.exec_command({cmd:"git switch -c \"g-1\""})`), ["g-1"]);
   assert.deepEqual(found("git checkout main && git switch feature"), []);
+});
+
+test("reads Copilot and Antigravity session histories", () => {
+  const dir = mkdtempSync(join(tmpdir(), "leftovers-multi-history-"));
+  temporary.push(dir);
+  const repo = join(dir, "repo");
+  const tempFile = join(dir, "scratch.tmp");
+  const copilotFile = join(dir, "copilot.jsonl");
+  write(
+    copilotFile,
+    [
+      JSON.stringify({ type: "session.start", data: { sessionId: "c1", startTime: "2026-12-02T22:00:00.000Z", cwd: repo }, timestamp: "2026-12-02T22:00:00.000Z" }),
+      JSON.stringify({ type: "tool.execution_start", data: { toolName: "create_file", arguments: { filePath: tempFile, content: "hello" } } }),
+      JSON.stringify({ type: "assistant.message", data: { toolRequests: [{ name: "run_in_terminal", arguments: { command: "git switch -c feat/copilot-branch" } }] } }),
+    ].join("\n") + "\n",
+  );
+  const copHistory = readHistory(copilotFile);
+  assert.equal(copHistory.start, Date.parse("2026-12-02T22:00:00.000Z"));
+  assert.ok([...copHistory.written].some((p) => samePath(p, tempFile)));
+  assert.ok(copHistory.branches.has("feat/copilot-branch"));
+
+  const agyFile = join(dir, "antigravity.jsonl");
+  const agyOut = join(dir, "agy-out.tmp");
+  write(
+    agyFile,
+    [
+      JSON.stringify({ step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", created_at: "2026-12-02T22:10:00Z", content: "do work" }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-02T22:10:05Z",
+        tool_calls: [
+          { name: "write_file", args: { Path: JSON.stringify(agyOut), Content: JSON.stringify("hello") } },
+          { name: "run_command", args: { CommandLine: JSON.stringify("git worktree add ../wt -b feat/agy-branch") } },
+        ],
+      }),
+    ].join("\n") + "\n",
+  );
+  const agyHistory = readHistory(agyFile);
+  assert.equal(agyHistory.start, Date.parse("2026-12-02T22:10:00Z"));
+  assert.ok([...agyHistory.written].some((p) => samePath(p, agyOut)));
+  assert.ok(agyHistory.branches.has("feat/agy-branch"));
 });

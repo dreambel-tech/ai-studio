@@ -14,6 +14,18 @@
       "version": "0.3.1",
       "description": "Silent-by-default intent and coherence plugin: adapts guidance to model capability on ambiguous or structural prompts, and pushes unread local decisions, shared blast-radius warnings, and consumers right before edits.",
       "source": "./copilot/plugins/intent-first-work"
+    },
+    {
+      "name": "context-gauge",
+      "version": "0.3.2",
+      "description": "Tells the session once per level when its context grows heavy, so it can offer a fresh session from a relay brief at the next natural break.",
+      "source": "./copilot/plugins/context-gauge"
+    },
+    {
+      "name": "session-cleanup",
+      "version": "0.1.1",
+      "description": "Gives each session the path of its history and the command that lists what it left (worktrees, merged branches, browser profiles, copied env files), with sizes, so it can offer a cleanup at the end of each unit of work.",
+      "source": "./copilot/plugins/session-cleanup"
     }
   ]
 }
