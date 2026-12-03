@@ -16,8 +16,14 @@ already compacted twice.
 
 Levels:
 
-- for a context window under 500k tokens: 60% (heavy) and 80% (very heavy) of the window;
-- for larger windows: 250k (heavy), then 400k and 600k tokens (very heavy).
+- for a context window under 500k tokens (typical Codex GPT-5/GPT-6 windows are 258k–272k): 60%
+  (heavy) and 80% (very heavy) of the window;
+- for larger windows (500k–1M): 250k (heavy), then 400k and 600k tokens (very heavy).
+
+Codex auto-compacts at 90% of `model_context_window` by default; you can lower that threshold in
+`~/.codex/config.toml` with `model_auto_compact_token_limit`. Use `/status` to inspect remaining
+context, bare `/compact` (no arguments; send `continue` afterwards) to compact in place, or `/new`
+to start a fresh session with a relay brief.
 
 The [`session-relay`](../../../skills/session-relay/) skill describes how the agent assesses the
 session and writes the brief. Each level warns once; after a compaction brings the context back

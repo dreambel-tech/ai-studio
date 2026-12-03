@@ -67,23 +67,41 @@ Put the offer in exactly one place:
 
 How each move is offered:
 
-- **Fresh session**: if the tool can start one for the user, a short button label such as "New
-  session"; otherwise one sentence.
+- **Fresh session**: if the tool can start one for the user (for example, Antigravity via its
+  `conversations` API with the current project ID), offer to start it directly with the relay brief
+  as the opening prompt; otherwise give a short button label such as "New session" or one sentence
+  naming the reset command (`/clear` in Claude Code, `/new` in Codex).
 - **Compact**: in most tools only the user can run the compaction command, so give it ready to copy
-  on one line. Compacting only compacts: it does not start the next step, so the user sends one
-  short message afterwards (such as "continue") to pick the work up. When the command takes
-  instructions for the summary (Claude Code: `/compact <instructions>`), add one clear line, at most
-  30 words, naming where the work stands and the next step the user already decided, so the summary
-  carries it, such as
-  `/compact Kura+ batch 2: C2 is integrated; next, the guardian review, then the PRs.`
-  Use full words, not shorthand, and only what the user has already decided. Otherwise, or if there
-  is no agreed next step, give the bare command (Codex: `/compact`).
+  on one line. Match the harness's actual `/compact` behavior:
+  - **Claude Code** (`/compact <instructions>`): takes one clear line, at most 30 words, naming
+    where the work stands and the next step the user already decided, such as
+    `/compact Kura+ batch 2: C2 is integrated; next, the guardian review, then the PRs.`
+    Use full words, not shorthand, and only what the user has already decided (or bare `/compact`
+    if no next step is agreed). Compacting does **not** resume the work, so say once that a short
+    message such as "continue" picks it up.
+  - **Codex** (`/compact`): takes no arguments — always give the bare `/compact` command.
+    Compacting does **not** resume the work, so say once that a short message such as "continue"
+    picks it up.
+  - **Antigravity** (`/compact [next step]`): when a next step is already decided, append it in
+    full words (`/compact ...`) — Antigravity compacts into a `CHECKPOINT` and **continues
+    immediately** with those instructions (no separate "continue" message needed). Give bare
+    `/compact` only if you want it to pause after compacting. If compaction ever drops a subtle
+    constraint, `/rewind` rolls back to an earlier checkpoint.
+
+### Harness context reference
+
+| Harness | Typical windows | Auto-compaction | Inspect | Compact | Fresh session |
+| --- | --- | --- | --- | --- | --- |
+| **Claude Code** | 1M (Opus/Sonnet/Haiku 5.x) or 200k (legacy / `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`) | Near window cap; lowerable via `/autocompact`, `autoCompactWindow`, or `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` | `/context` | `/compact [focus]` (stops after compacting) | `/clear` (old session stays in `/resume`) |
+| **Codex** | 258k–272k up to 400k–1M (`model_context_window`) | Default 90% of window; lowerable via `model_auto_compact_token_limit` | `/status` | `/compact` (bare only; stops after compacting) | `/new` |
+| **Antigravity** | 1M (Gemini 4 & Claude 5.x) or 200k (legacy) | Automatic `CHECKPOINT` summary (observed ~500k on 1M models; tracked in Checkpoint buffer) | `/context` (CLI) | `/compact [next step]` (resumes immediately when given instructions); `/rewind` to undo | `conversations` API (`CreateConversation`) or new chat |
 
 Wording: the fact and the benefit, in the user's language, with no alarm and no apology. At most 25
 words besides the command, no heading, no bold, no list, and no explanation of how the gauge or this
-skill works. Say once that a short message after compacting resumes the work. For example: "This
-session is heavy (about 300k of context); compacting keeps the thread for much less per step. Then
-send 'continue':" followed by the command on its own line.
+skill works. Say once that a short message after compacting resumes the work **only** when the
+harness does not auto-resume (Claude Code, Codex). For example: "This session is heavy (about 300k
+of context); compacting keeps the thread for much less per step. Then send 'continue':" followed by
+the command on its own line.
 
 Then stop. Do not repeat the offer until the session reaches the next level or the user brings it
 up. If the user wants to keep going as is, keep going.

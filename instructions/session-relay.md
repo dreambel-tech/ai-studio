@@ -10,6 +10,7 @@ Where to put them:
 | --- | --- |
 | Claude Code | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/AGENTS.md` |
+| Antigravity | `~/.gemini/GEMINI.md` or `~/.gemini/config/rules/` |
 | Other tools | their user-level instruction file, or each project's `AGENTS.md` |
 
 ```markdown

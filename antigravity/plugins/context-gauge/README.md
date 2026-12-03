@@ -18,8 +18,22 @@ was already compacted twice.
 
 Levels:
 
-- default (large windows): 250k (heavy), then 400k and 600k tokens (very heavy);
+- for 1M windows (current Gemini 4 and Claude 5.x models in Antigravity): 250k (heavy), then 400k
+  and 600k tokens (very heavy) — warning well before Antigravity's automatic `CHECKPOINT` compaction
+  (observed around ~500k tokens);
+- for legacy 200k-capped models: 60% (120k, heavy) and 80% (160k, very heavy), inferred
+  automatically from the model ID;
 - configurable via `CONTEXT_GAUGE_LEVELS`.
+
+### Antigravity context capabilities
+
+- **`/context`** (CLI): live token breakdown grid, Checkpoint buffer, and tracked files.
+- **`/compact [next step]`**: compacts into a `CHECKPOINT` summary; when given next-step
+  instructions, Antigravity **continues immediately** without needing a separate `continue` message.
+- **`/rewind`**: rolls back to an earlier checkpoint if compaction ever drops a constraint.
+- **Fresh session**: Antigravity can launch a new conversation directly in the same project
+  (`$ANTIGRAVITY_PROJECT_ID`) with the relay brief via its built-in `conversations` API
+  (`CreateConversation`) and link to it.
 
 The [`session-relay`](../../../skills/session-relay/) skill describes how the agent assesses the
 session and writes the brief. Each level warns once (tracked per `conversationId` in `PLUGIN_DATA`);

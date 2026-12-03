@@ -283,6 +283,66 @@ test("antigravity: reads PLANNER_RESPONSE tokens, resets on CHECKPOINT, and outp
   appendFileSync(transcript, antigravityTurn(270_000) + "\n");
   const warnedAgain = invoke();
   assert.match(warnedAgain.injectSteps[0].systemMessage.systemMessage, /about 270k tokens \(heavy\)/);
+  assert.match(warnedAgain.injectSteps[0].systemMessage.systemMessage, /continues immediately/);
+  assert.match(warnedAgain.injectSteps[0].systemMessage.systemMessage, /conversations skill/);
+});
+
+test("infers 200k window on legacy Claude 4 models or CLAUDE_CODE_DISABLE_1M_CONTEXT=1, and tailors harness guidance", () => {
+  // 1. Legacy 200k Claude model warns at 60% (120k) instead of waiting for 250k.
+  const dir = tempDir("context-gauge-200k-");
+  const legacyTranscript = join(dir, "legacy.jsonl");
+  writeFileSync(
+    legacyTranscript,
+    JSON.stringify({
+      type: "assistant",
+      message: { model: "claude-haiku-4-5-20251001", usage: { input_tokens: 1000, cache_read_input_tokens: 129_000 } },
+    }) + "\n",
+  );
+  const resLegacy = spawnSync("node", [COPIES.claude], {
+    input: JSON.stringify({ session_id: "s-legacy", transcript_path: legacyTranscript, hook_event_name: "UserPromptSubmit" }),
+    env: { ...process.env, PLUGIN_DATA: join(dir, "d1"), CLAUDE_PLUGIN_DATA: "", CONTEXT_GAUGE_LEVELS: "", CLAUDE_CODE_DISABLE_1M_CONTEXT: "" },
+    encoding: "utf8",
+  });
+  assert.equal(resLegacy.status, 0, resLegacy.stderr);
+  const legacyOut = JSON.parse(resLegacy.stdout);
+  assert.match(legacyOut.hookSpecificOutput.additionalContext, /about 130k tokens, 65% of the window \(heavy\)/);
+  assert.match(legacyOut.hookSpecificOutput.additionalContext, /\/compact <focus>/);
+  assert.match(legacyOut.hookSpecificOutput.additionalContext, /\/clear/);
+
+  // 2. CLAUDE_CODE_DISABLE_1M_CONTEXT=1 switches a 1M model (claude-opus-5-5) to 200k thresholds.
+  const disabled1m = join(dir, "disabled1m.jsonl");
+  writeFileSync(
+    disabled1m,
+    JSON.stringify({
+      type: "assistant",
+      message: { model: "claude-opus-5-5", usage: { input_tokens: 1000, cache_read_input_tokens: 129_000 } },
+    }) + "\n",
+  );
+  const resDefault = spawnSync("node", [COPIES.claude], {
+    input: JSON.stringify({ session_id: "s-1m-on", transcript_path: disabled1m, hook_event_name: "UserPromptSubmit" }),
+    env: { ...process.env, PLUGIN_DATA: join(dir, "d2"), CLAUDE_PLUGIN_DATA: "", CONTEXT_GAUGE_LEVELS: "", CLAUDE_CODE_DISABLE_1M_CONTEXT: "" },
+    encoding: "utf8",
+  });
+  assert.equal(resDefault.stdout, "");
+
+  const resDisabled = spawnSync("node", [COPIES.claude], {
+    input: JSON.stringify({ session_id: "s-1m-off", transcript_path: disabled1m, hook_event_name: "UserPromptSubmit" }),
+    env: { ...process.env, PLUGIN_DATA: join(dir, "d3"), CLAUDE_PLUGIN_DATA: "", CONTEXT_GAUGE_LEVELS: "", CLAUDE_CODE_DISABLE_1M_CONTEXT: "1" },
+    encoding: "utf8",
+  });
+  assert.match(JSON.parse(resDisabled.stdout).hookSpecificOutput.additionalContext, /65% of the window \(heavy\)/);
+
+  // 3. Codex guidance specifies bare /compact and /new.
+  const codexTranscript = join(dir, "codex.jsonl");
+  writeFileSync(codexTranscript, codexTurn(170_000, 272_000) + "\n");
+  const resCodex = spawnSync("node", [COPIES.codex], {
+    input: JSON.stringify({ session_id: "s-codex-msg", transcript_path: codexTranscript, hook_event_name: "UserPromptSubmit" }),
+    env: { ...process.env, PLUGIN_DATA: join(dir, "d4"), CLAUDE_PLUGIN_DATA: "", CONTEXT_GAUGE_LEVELS: "" },
+    encoding: "utf8",
+  });
+  const codexCtx = JSON.parse(resCodex.stdout).hookSpecificOutput.additionalContext;
+  assert.match(codexCtx, /bare \/compact command with no arguments/);
+  assert.match(codexCtx, /via \/new/);
 });
 
 test("copilot: reads session.truncation tokens and outputs camelCase additionalContext for CLI", () => {

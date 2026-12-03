@@ -16,8 +16,23 @@ import { pathToFileURL } from "node:url";
 const LARGE_WINDOW_LEVELS = ["250000", "400000", "600000"];
 const SMALL_WINDOW_LEVELS = ["60%", "80%"];
 const SMALL_WINDOW = 500_000;
+const LEGACY_200K_CLAUDE_RE = /^claude-(?:3(?:[.-]|$)|(?:haiku|sonnet|opus)-4(?:[.-]|$))/i;
+const EXPLICIT_1M_RE = /(?:\[1m\]|[-_]1m\b)/i;
 const FIRST_CHUNK = 4 * 1024 * 1024;
 const MAX_CHUNK = 32 * 1024 * 1024;
+
+// Infers a 200k window when a transcript omits context_window size:
+// - Claude Code with CLAUDE_CODE_DISABLE_1M_CONTEXT=1
+// - legacy 200k Claude 3 / 4 models (unless explicitly 1M)
+// Current 1M models (Claude 5+, Gemini 3/4) and unknown models return null (large-window absolute levels).
+export function inferWindow(model, env = process.env) {
+  if (env && env.CLAUDE_CODE_DISABLE_1M_CONTEXT === "1") return 200_000;
+  const m = String(model || "").trim();
+  if (!m) return null;
+  if (EXPLICIT_1M_RE.test(m)) return null;
+  if (LEGACY_200K_CLAUDE_RE.test(m)) return 200_000;
+  return null;
+}
 
 export function thresholds(window, raw = process.env.CONTEXT_GAUGE_LEVELS) {
   let specs = raw ? raw.split(",").map((value) => value.trim()).filter(Boolean) : null;
@@ -72,7 +87,7 @@ export function detectDialect(input) {
   return "standard";
 }
 
-// One transcript line to { tokens, window }, null to keep looking, or "boundary" after a compaction.
+// One transcript line to { tokens, window, source }, null to keep looking, or "boundary" after a compaction.
 function readLine(line) {
   // Claude Code: input + cache writes + cache reads of the last main-thread request.
   if (line.includes('"compact_boundary"') || line.includes('"isCompactSummary":true')) return "boundary";
@@ -82,7 +97,7 @@ function readLine(line) {
     const usage = entry.message && entry.message.usage;
     if (!usage || entry.message.model === "<synthetic>") return null;
     const tokens = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
-    return { tokens, window: null };
+    return { tokens, window: inferWindow(entry.message.model), source: "claude" };
   }
   // Codex: the last request's token count and the model's context window.
   if (line.includes('"token_count"')) {
@@ -90,7 +105,7 @@ function readLine(line) {
     const info = entry && entry.payload && entry.payload.type === "token_count" && entry.payload.info;
     const last = info && info.last_token_usage;
     if (!last) return null;
-    return { tokens: last.total_tokens || last.input_tokens || 0, window: info.model_context_window || null };
+    return { tokens: last.total_tokens || last.input_tokens || 0, window: info.model_context_window || null, source: "codex" };
   }
   if (line.startsWith('{"timestamp"') && line.includes('"type":"compacted"')) return "boundary";
   // Antigravity: CHECKPOINT resets the window; PLANNER_RESPONSE records input + cache_read tokens.
@@ -102,7 +117,7 @@ function readLine(line) {
     const entry = parse(line);
     if (!entry || entry.type !== "PLANNER_RESPONSE") return null;
     const tokens = (entry.input_tokens || 0) + (entry.cache_read_tokens || 0);
-    if (tokens > 0) return { tokens, window: null };
+    if (tokens > 0) return { tokens, window: inferWindow(entry.model, {}), source: "antigravity" };
   }
   // GitHub Copilot: session.truncation reports current tokens and tokenLimit.
   if (line.includes('"session.compaction"')) {
@@ -115,7 +130,7 @@ function readLine(line) {
     if (!data || typeof data !== "object") return null;
     const tokens = data.postTruncationTokensInMessages ?? data.preTruncationTokensInMessages;
     if (Number.isFinite(tokens) && tokens > 0) {
-      return { tokens, window: Number.isFinite(data.tokenLimit) && data.tokenLimit > 0 ? data.tokenLimit : null };
+      return { tokens, window: Number.isFinite(data.tokenLimit) && data.tokenLimit > 0 ? data.tokenLimit : null, source: "copilot" };
     }
   }
   return null;
@@ -159,7 +174,51 @@ function readWarnedLevel(file) {
   }
 }
 
-export function message({ tokens, window }, level, notifyUser, dialect = "standard") {
+function moveGuidance(dialect, source) {
+  const host = dialect === "antigravity" || source === "antigravity"
+    ? "antigravity"
+    : source === "codex"
+      ? "codex"
+      : source === "claude" || process.env.CLAUDE_PLUGIN_ROOT
+        ? "claude"
+        : "generic";
+
+  if (host === "antigravity") {
+    return (
+      "compacting here if the same task or thread continues (only the user can run /compact, so give it ready to copy on " +
+      "one line: when a next step is already decided, write /compact <next step in full words> so it compacts and " +
+      "continues immediately without needing a separate 'continue' message; otherwise give bare /compact), or a fresh " +
+      "session from a relay brief if the topic changes or the session was already compacted twice (in Antigravity, offer " +
+      "to start the fresh conversation directly in this project with the relay brief via the conversations skill and link it). "
+    );
+  }
+  if (host === "codex") {
+    return (
+      "compacting here if the same task or thread continues (only the user can run the bare /compact command with no " +
+      "arguments, so give /compact on one line; compacting does not resume the work, so say once that a short message " +
+      "such as 'continue' picks it up), or a fresh session via /new and a relay brief if the topic changes or the session " +
+      "was already compacted twice. "
+    );
+  }
+  if (host === "claude") {
+    return (
+      "compacting here if the same task or thread continues (only the user can run /compact, so give it ready to copy on " +
+      "one line with one clear focus sentence in full words naming where the work stands and the next step already " +
+      "decided, e.g. /compact <focus>, or bare /compact if no next step is agreed; compacting does not resume the work, " +
+      "so say once that a short message such as 'continue' picks it up), or a fresh session via /clear and a relay brief " +
+      "if the topic changes or the session was already compacted twice. "
+    );
+  }
+  return (
+    "compacting here if the same task or thread continues (only the user can run the compaction command, so give it " +
+    "ready to copy on one line; if it takes instructions for the summary, add one clear line in full words naming where " +
+    "the work stands and the next step the user already decided, otherwise give the bare command; compacting does not " +
+    "resume the work, so say once that a short message such as 'continue' picks it up), or a fresh session from a relay " +
+    "brief if the topic changes or the session was already compacted twice. "
+  );
+}
+
+export function message({ tokens, window, source }, level, notifyUser, dialect = "standard") {
   const size = `about ${Math.round(tokens / 1000)}k tokens` + (window ? `, ${Math.floor((tokens / window) * 100)}% of the window` : "");
   const name = level === 1 ? "heavy" : "very heavy";
   const notice = `Context: ${size} (${name}). Compacting or a fresh session would cost much less per step.`;
@@ -167,15 +226,11 @@ export function message({ tokens, window }, level, notifyUser, dialect = "standa
     `Context gauge: this session's context is ${size} (${name}). ` +
     "Every step now re-reads all of it. Do not interrupt the current task for this. " +
     "At the next natural break (a batch delivered, a pull request opened, a report sent), offer one move, once: " +
-    "compacting here if the same task or thread continues (only the user can run the compaction command, so give it " +
-    "ready to copy on one line; if it takes instructions for the summary, add one clear line in full words naming where " +
-    "the work stands and the next step the user already decided, otherwise give the bare command; compacting does not " +
-    "resume the work, so say once that a short message such as 'continue' picks it up), or a fresh session from a relay " +
-    "brief if the topic changes or the session was already compacted twice. Put the offer in the agent tool's next-step " +
-    "box or suggestion buttons if it has them and add nothing to your text; otherwise put it on the last line of your " +
-    "report after a blank line, in at most 25 words in the user's language besides the command. No heading, no bold, " +
-    "no explanation of this note. The session-relay skill, if available, describes the choice and the brief. " +
-    "If the user prefers to continue as is, continue.";
+    moveGuidance(dialect, source) +
+    "Put the offer in the agent tool's next-step box or suggestion buttons if it has them and add nothing to your text; " +
+    "otherwise put it on the last line of your report after a blank line, in at most 25 words in the user's language " +
+    "besides the command. No heading, no bold, no explanation of this note. The session-relay skill, if available, " +
+    "describes the choice and the brief. If the user prefers to continue as is, continue.";
   if (dialect === "antigravity") {
     const injectSteps = [{ systemMessage: { systemMessage: context } }];
     if (notifyUser) injectSteps.push({ systemMessage: { systemMessage: "", metadata: { user_markdown: notice } } });

@@ -64,9 +64,13 @@ Set these in the `env` section of your Claude Code settings:
 By default only the agent sees the note, and it tells you in its own words at the right moment.
 That keeps it to one sentence instead of two.
 
-Claude Code can also compact earlier on its own: `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (for example
-`50`) lowers the auto-compaction threshold. A relay brief keeps more than a compaction summary, so
-the gauge and an earlier compaction work well together.
+Claude Code runs with a **1M** context window on current flagship models (Opus/Sonnet/Haiku 5.x)
+and **200k** on legacy 4.x models or when `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` is set — `context-gauge`
+detects 200k sessions automatically and switches to 60%/80% (120k/160k) thresholds. You can also
+inspect usage with `/context`, reset with `/clear` (keeping the old session in `/resume`), or lower
+auto-compaction via `autoCompactWindow` / `/autocompact` or `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` (for
+example `50`). A relay brief keeps more than a compaction summary, so the gauge and an earlier
+compaction work well together.
 
 ## Limitations
 
