@@ -1,6 +1,6 @@
 {
   "name": "context-gauge",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Tells the session once per level when its context grows heavy (60% and 80% of the window by default), so it can offer a fresh session from a relay brief at the next natural break. Never blocks.",
   "keywords": ["context", "tokens", "usage", "session", "handoff"],
   "author": {
