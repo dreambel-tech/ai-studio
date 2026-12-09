@@ -73,8 +73,8 @@ How each move is offered:
   naming the reset command (`/clear` in Claude Code, `/new` in Codex).
 - **Compact**: in most tools only the user can run the compaction command, so give it ready to copy
   on one line. Match the harness's actual `/compact` behavior:
-  - **Claude Code** (`/compact <instructions>`): takes one clear line, at most 30 words, naming
-    where the work stands and the next step the user already decided, such as
+  - **Claude Code** (`/compact <instructions>`): takes one short sentence naming where the work
+    stands and the next step the user already decided, such as
     `/compact Kura+ batch 2: C2 is integrated; next, the guardian review, then the PRs.`
     Use full words, not shorthand, and only what the user has already decided (or bare `/compact`
     if no next step is agreed). Compacting does **not** resume the work, so say once that a short
@@ -96,8 +96,8 @@ How each move is offered:
 | **Codex** | 258k–272k up to 400k–1M (`model_context_window`) | Default 90% of window; lowerable via `model_auto_compact_token_limit` | `/status` | `/compact` (bare only; stops after compacting) | `/new` |
 | **Antigravity** | 1M (Gemini 4 & Claude 5.x) or 200k (legacy) | Automatic `CHECKPOINT` summary (observed ~500k on 1M models; tracked in Checkpoint buffer) | `/context` (CLI) | `/compact [next step]` (resumes immediately when given instructions); `/rewind` to undo | `conversations` API (`CreateConversation`) or new chat |
 
-Wording: the fact and the benefit, in the user's language, with no alarm and no apology. At most 25
-words besides the command, no heading, no bold, no list, and no explanation of how the gauge or this
+Wording: the fact and the benefit, in the user's language, with no alarm and no apology. A sentence or
+two besides the command, no heading, no bold, no list, and no explanation of how the gauge or this
 skill works. Say once that a short message after compacting resumes the work **only** when the
 harness does not auto-resume (Claude Code, Codex). For example: "This session is heavy (about 300k
 of context); compacting keeps the thread for much less per step. Then send 'continue':" followed by
@@ -109,8 +109,8 @@ up. If the user wants to keep going as is, keep going.
 ## 4. Write the relay brief
 
 For a compaction, the line after the command is enough. For a fresh session, write a brief that lets
-the new session continue without this conversation, in the user's language, between 300 and 900
-words, using these headings:
+the new session continue without this conversation, in the user's language, complete enough that it
+needs nothing from this conversation and no longer than that, using these headings:
 
 1. **Goal**: what the user wants, in their words when possible.
 2. **State**: repository paths, branches, commits (pushed or not), pull requests, deployments,
