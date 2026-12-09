@@ -228,7 +228,7 @@ export function message({ tokens, window, source }, level, notifyUser, dialect =
     "At the next natural break (a batch delivered, a pull request opened, a report sent), offer one move, once: " +
     moveGuidance(dialect, source) +
     "Put the offer in the agent tool's next-step box or suggestion buttons if it has them and add nothing to your text; " +
-    "otherwise put it on the last line of your report after a blank line, in at most 25 words in the user's language " +
+    "otherwise put it on the last line of your report after a blank line, in a sentence or two in the user's language " +
     "besides the command. No heading, no bold, no explanation of this note. The session-relay skill, if available, " +
     "describes the choice and the brief. If the user prefers to continue as is, continue.";
   if (dialect === "antigravity") {
