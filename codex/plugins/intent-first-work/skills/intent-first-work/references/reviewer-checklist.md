@@ -73,6 +73,10 @@ A pure addition or a literal edit can leave the middle sections empty and say so
 - [ ] Local decision records and code-level rules covering the touched area are respected, or the
       departure was agreed.
 - [ ] Claims of verification match what was actually run (including visual checks for layout/CSS).
+- [ ] New tests fail on the base branch; a test that also passes without the change proves nothing.
+- [ ] "No impact on X" claims were traced to every reader of the changed value (flag, tag, parameter).
+- [ ] Where the ticket and the spec (or two spec pages) disagree, the review raises the disagreement
+      with its concrete consequence instead of judging by one of them.
 
 ## Writing review feedback that lands cleanly
 

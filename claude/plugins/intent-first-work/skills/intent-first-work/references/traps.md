@@ -217,6 +217,26 @@ simple reversible fallback existed.
 > Have I stated my view once, with its risk and the simplest reversible option? Once the owner
 > decides, execute what was chosen.
 
+## Arbitrating a contradiction instead of raising it
+
+A settings page listed a third bound for a check, described with the wording of a neighbouring
+check; the page describing the check itself had only two bounds, and the ticket copied the settings
+page. Over two weeks, three analyses judged the change against, in turn, the existing code, an
+earlier review, then the ticket's literal wording, and reached opposite verdicts. One two-line
+question to the product owner settled it in minutes: a copy error in the spec, the request
+withdrawn, the change closed.
+
+> Do two sources say different things here? Then the contradiction is what I report, with what
+> each reading changes; who can settle it, and have I asked them yet?
+
+## Claiming no impact without tracing the readers
+
+A change stopped a quality check above a threshold and was described as "display only, no effect on
+the computation". The flag that check sets was also read by the computation: it excluded a flagged
+channel when picking the retained value, so the retained value could change.
+
+> Who reads the value I am changing, all the way down? Did I follow it, or assume it stops here?
+
 ## The same traps outside code
 
 - **Document**: a status page listing as done what was only planned; a summary that drops the

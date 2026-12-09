@@ -25,7 +25,14 @@ named.
 - **Sort unknowns cleanly:**
   - answerable by reading or running → find out, do not ask;
   - decidable within existing rules → decide, and state it briefly;
-  - only the person can judge (goal, product choice, real trade-off) → ask.
+  - only the person can judge (goal, product choice, real trade-off) → ask early, in two lines, to
+    whoever can answer fastest, with one worked example per effect (today → after). More analysis
+    does not settle a product decision.
+- **When two sources disagree, the disagreement is the finding.** A ticket often copies one page of
+  a spec that another page contradicts. Put both readings side by side with their concrete
+  consequence and ask; do not let the existing code, or the ticket's literal wording, arbitrate.
+  A page describing behaviour outweighs a list or settings page, and a value found in one place
+  only, carrying a neighbour's description, is probably a copy error: say so in the question.
 
 ## 2. Anchor in the existing system
 
@@ -65,7 +72,11 @@ defaults, and note them in the result.
   change surfaces mid-way, flag it as a decision rather than burying it in the diff.
 - Before saying done, check the outcome against the real goal — not only that a narrow test or
   build passed. Test real failure modes (edge inputs, cancellation, repeated calls, real runtime
-  behaviour) rather than constants.
+  behaviour) rather than constants, and run new tests on the base too: one that also passes without
+  the change proves nothing.
+- **"No impact on X" is a claim, not a default.** Before writing it, trace the changed value (flag,
+  tag, parameter, threshold) to every place that reads it. Until then, write "impact on X not
+  checked".
 - Report concisely: distinguish verified facts from assumptions, name which sources you checked —
   or did not — when a conclusion depends on them, and mention existing behaviour only if something
   was changed, dropped, or put at risk.

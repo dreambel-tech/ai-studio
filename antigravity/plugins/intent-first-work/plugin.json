@@ -1,7 +1,7 @@
 {
   "name": "intent-first-work",
   "displayName": "Intent-First Work",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Silent-by-default intent and coherence plugin: adapts guidance to model capability on ambiguous or structural prompts, and surfaces unread local decisions, shared blast-radius warnings, and consumers around edits. Never blocks.",
   "author": {
     "name": "Dreambel Tech",
