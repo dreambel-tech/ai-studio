@@ -1,7 +1,7 @@
 {
   "name": "context-gauge",
   "displayName": "Context Gauge",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Tells the session once per level when its context grows heavy (250k, 400k, 600k tokens by default), so it can offer compaction or a fresh session from a relay brief at the next natural break. Never blocks.",
   "author": {
     "name": "Dreambel Tech",

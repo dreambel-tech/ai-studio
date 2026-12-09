@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "context-gauge",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Tells the session once per level when its context grows heavy, so it can offer a fresh session from a relay brief at the next natural break. Never blocks.",
   "author": {
     "name": "Dreambel Tech",
