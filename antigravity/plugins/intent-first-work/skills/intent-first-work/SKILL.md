@@ -68,18 +68,23 @@ defaults, and note them in the result.
 
 ## 4. Execute and verify against the goal
 
-- Hold both the goal and system coherence while implementing. If a trade-off or out-of-scope
-  change surfaces mid-way, flag it as a decision rather than burying it in the diff.
+- Hold both the goal and system coherence while implementing. Never trade away a stated primary
+  criterion (latency, privacy, accuracy) for a secondary optimization (file size, style, brevity)
+  without flagging it as a decision first.
 - Before saying done, check the outcome against the real goal — not only that a narrow test or
-  build passed. Test real failure modes (edge inputs, cancellation, repeated calls, real runtime
-  behaviour) rather than constants, and run new tests on the base too: one that also passes without
-  the change proves nothing.
+  build passed. Test real failure modes across the full runtime chain (edge inputs, cancellation,
+  repeated calls, downstream load/render errors, fail-closed fallbacks) rather than constants or
+  synthetic proxies, and run new tests on the base too: one that also passes without the change
+  proves nothing.
+- For performance or quality claims, measure A/B on the **same real inputs** (inspecting any
+  user-supplied samples first, with warm-up and median/P95) rather than comparing numbers across
+  different runs or inputs.
 - **"No impact on X" is a claim, not a default.** Before writing it, trace the changed value (flag,
   tag, parameter, threshold) to every place that reads it. Until then, write "impact on X not
   checked".
-- Report concisely: distinguish verified facts from assumptions, name which sources you checked —
-  or did not — when a conclusion depends on them, and mention existing behaviour only if something
-  was changed, dropped, or put at risk.
+- Report concisely: distinguish verified facts from assumptions or proxy tests, name which
+  conditions and sources you checked — or did not — when a conclusion depends on them, and mention
+  existing behaviour only if something was changed, dropped, or put at risk.
 
 ## With the other skills
 
