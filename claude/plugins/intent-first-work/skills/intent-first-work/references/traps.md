@@ -237,6 +237,34 @@ channel when picking the retained value, so the retained value could change.
 
 > Who reads the value I am changing, all the way down? Did I follow it, or assume it stops here?
 
+## Optimizing a secondary metric against the primary goal
+
+To halve PNG file size on an interactive capture mode, fast deflate was replaced with default
+compression: encoding jumped from ~15 ms to ~163 ms (+1000%) with zero visual gain, directly
+violating the user's primary requirement of a near-instant experience.
+
+> Which criteria did the user rank first? Does this optimization quietly degrade a primary goal
+> for a secondary win?
+
+## Proving with proxies or mismatched benchmarks
+
+Before/after timings were compared across different test images, and a root-cause claim relied on
+synthetic subpixel charts while the user's actual screenshots had zero chromatic edge delta. A
+fractional-DPI display fix was reported verified from a 100% DPI screen.
+
+> Did I test the user's actual samples first? Are my before/after numbers measured A/B on the exact
+> same inputs, and did I state which target conditions (DPI, OS, data) were tested vs. inferred?
+
+## Keeping a scope-widening fallback (or stopping at layer one)
+
+- Rewriting window capture kept a legacy error fallback that silently captured the entire primary
+  screen — turning a failed single-window capture into a desktop privacy leak.
+- Switching thumbnails to a local streaming URL added a Base64 fallback if URL creation threw, but
+  left `<img onError>` unhandled when the HTTP fetch itself failed.
+
+> When this operation fails, does the fallback fail closed or silently widen scope/privacy? Did I
+> trace failure past the first `try/catch` to actual runtime delivery?
+
 ## The same traps outside code
 
 - **Document**: a status page listing as done what was only planned; a summary that drops the
