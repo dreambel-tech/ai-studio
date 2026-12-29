@@ -12,7 +12,7 @@ claude/plugins/     Claude Code plugins
 claude/statusline/  Claude Code status line
 codex/              Codex adapters
 copilot/            GitHub Copilot adapters (Agent Plugins 1.0)
-antigravity/        Antigravity plugins and Antigravity-only skills
+antigravity/        Antigravity plugins
 tests/              Tests for the scripts in skills/ and in the adapters
 ```
 
@@ -25,8 +25,8 @@ the shared parts works without the adapters.
 <!-- agents-skills:index:start -->
 | Skill | Description |
 | --- | --- |
-| [code-coherence-guardrails](skills/code-coherence-guardrails/) | Guardrails for coherent code and architecture reviews. |
-| [dreambel-deliver-with-evidence](skills/dreambel-deliver-with-evidence/) | Evidence-first delivery for complex changes |
+| [code-coherence-guardrails](skills/code-coherence-guardrails/) | Guardrails for coherent code and architecture reviews (specialized deep-dive companion to `intent-first-work`). |
+| [dreambel-deliver-with-evidence](skills/dreambel-deliver-with-evidence/) | Evidence-first delivery, 2-iteration circuit breaker, and 8-level verification ladder for complex multi-service changes (specialized companion to `intent-first-work`). |
 | [intent-first-work](skills/intent-first-work/) | Frame complex or ambiguous tasks around real user intent and system coherence |
 | [meaning-first-design](skills/meaning-first-design/) | Avoid generic AI-looking interfaces by letting the meaning of the project drive every design choice |
 | [react-scss-architecture](skills/react-scss-architecture/) | React architecture with strict TypeScript and global SCSS |
@@ -152,21 +152,6 @@ Install a plugin with the Antigravity CLI (or copy its folder into `~/.gemini/co
 agy plugin install ./antigravity/plugins/intent-first-work
 agy plugin install ./antigravity/plugins/context-gauge
 agy plugin install ./antigravity/plugins/session-cleanup
-```
-
-### Antigravity-only skills
-
-The shared skills in `skills/` work as-is; Antigravity-only skills live under `antigravity/skills/`
-so other tools do not pull them automatically.
-
-| Skill | What it does |
-| --- | --- |
-| [agy-design-craft](antigravity/skills/agy-design-craft/) | Product-design rigor, anti-slop visual craft (synthesizing Google Gemini's `gemini-frontend-design`), desktop + mobile Figma mockup completeness, and visual verification. |
-
-Copy the skill folder into your Antigravity user skills directory:
-
-```bash
-cp -r antigravity/skills/agy-design-craft ~/.gemini/config/skills/
 ```
 
 ## Tests

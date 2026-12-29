@@ -77,6 +77,8 @@ A pure addition or a literal edit can leave the middle sections empty and say so
 - [ ] "No impact on X" claims were traced to every reader of the changed value (flag, tag, parameter).
 - [ ] Where the ticket and the spec (or two spec pages) disagree, the review raises the disagreement
       with its concrete consequence instead of judging by one of them.
+- [ ] No secondary optimization (size, cleanup, style) quietly regresses a stated primary goal (latency, privacy, UX) without explicit sign-off.
+- [ ] Performance or quality claims compare A/B on identical real inputs (not proxies or mismatched runs), and error fallbacks fail closed without silently widening user scope or skipping downstream runtime errors.
 
 ## Writing review feedback that lands cleanly
 
